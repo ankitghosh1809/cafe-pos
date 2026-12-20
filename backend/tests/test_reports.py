@@ -93,7 +93,8 @@ def test_day_close_counts_cash_and_cannot_be_repeated(client, auth, make_menu_it
     assert res.status_code == 201 and (row["expected_cash"], row["variance"], row["closed_by"]) == (605, -5, "cashier")
     assert client.post("/api/shifts/close", headers=auth("owner"), json={"counted_cash": 1}).get_json()["error"] == "already_closed"
     assert client.get("/api/shifts/summary", headers=auth("owner")).get_json()["closed"]["variance"] == -5
-    assert len(client.get("/api/shifts", headers=auth("owner")).get_json()) == 1
+    shifts = client.get("/api/shifts", headers=auth("owner")).get_json()
+    assert len(shifts) == 1 and shifts[0]["business_date"] == str(A.business_date())  # ISO date, not an HTTP-date
 
 
 def test_audit_log_records_who_did_what(client, auth, make_menu_item, order_at):

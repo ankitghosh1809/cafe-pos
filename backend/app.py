@@ -15,7 +15,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime, time as dtime, timedelta, timezone
+from datetime import date, datetime, time as dtime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from functools import wraps
 from zoneinfo import ZoneInfo
@@ -27,6 +27,7 @@ import psycopg2.extras
 import psycopg2.pool
 from dotenv import load_dotenv
 from flask import Flask, Response, g, jsonify, request, send_from_directory
+from flask.json.provider import DefaultJSONProvider
 from flask_cors import CORS
 from psycopg2.extras import Json, execute_values
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -45,7 +46,15 @@ DEC2FLOAT = psycopg2.extensions.new_type(
 psycopg2.extensions.register_type(DEC2FLOAT)
 
 load_dotenv()
+
+
+class _Json(DefaultJSONProvider):
+    # Flask sends a plain date (business_date) as an HTTP-date; clients want YYYY-MM-DD. datetimes keep Flask's form.
+    default = staticmethod(lambda o: o.isoformat() if type(o) is date else DefaultJSONProvider.default(o))
+
+
 app = Flask(__name__)
+app.json = _Json(app)
 app.config["MAX_CONTENT_LENGTH"] = 1_000_000
 CORS(app, resources={r"/api/*": {"origins": "*"}}, allow_headers=["Content-Type", "Authorization"])
 logging.basicConfig(level=logging.INFO)
