@@ -1,362 +1,250 @@
-# ☕ Brew & Co. — Cafe Management System
+# ☕ Café POS
 **Python · Flask · PostgreSQL · Vanilla JS**
 
-A full-stack POS (Point-of-Sale) system built for small to mid-sized cafes. Handles order-taking, checkout with payment collection, receipts, sales analytics, a kitchen ticket queue, and menu management — split into a password-free customer portal, a password-protected owner portal, and a lighter-weight kitchen/staff portal — with no third-party services required beyond an optional payment gateway.
+A point-of-sale for a small café or restaurant: customers order from their phone at the table, the waiter accepts the order, the kitchen sees a live ticket queue, the cashier splits the bill across cash / card / UPI / Razorpay and prints a GST invoice on an 80 mm roll, and the owner closes the day with a cash count and sees the numbers.
+
+It runs on one Flask process and one PostgreSQL database. Run it on a café computer with Docker (recommended), on any server, or on Vercel + Neon.
+
+**Live demo (older build):** https://cafe-pos-lake.vercel.app
 
 ---
 
-## What changed in this update
+## Who can do what
 
-A full security and reliability pass, plus several new features. If you're upgrading an existing deployment, the short version:
+Everyone logs in with a **username and password** (Staff → Login). Customers need no login — they open the table's link.
 
-- **Fixed a price-tampering bug**: the "Place Order" endpoint used to trust whatever `unit_price` the client sent instead of looking it up from the menu — anyone could pay whatever they wanted for anything by editing the request. Prices (and now modifier price deltas) are always resolved server-side.
-- **Fixed a stored-XSS vulnerability**: review comments were rendered unescaped in the owner's Reviews panel, right next to the owner's auth token in `localStorage`. All user-generated text is now HTML-escaped before rendering.
-- **Removed the legacy `POST /api/orders` endpoint** — it was unauthenticated, unused by the UI, and let anyone insert fabricated "paid" orders straight into sales reports.
-- **Closed an IDOR**: order/receipt lookups are no longer freely enumerable by sequential ID — receipts now need the order's own access token (returned to whoever placed it), and the plain order-detail endpoint is owner-only.
-- **Fixed a race condition** that could let two near-simultaneous "Place Order" calls create two parallel open tabs for the same table, silently orphaning one.
-- Error responses no longer leak raw exception/DB text to the client.
-- **The customer portal is now mobile-responsive** — it was previously a fixed 3-column desktop layout, which mattered because customers are meant to order from their own phones via a table link.
-- **New: item modifiers** (size, add-ons) with server-validated pricing.
-- **New: Kitchen Display** with a lightweight staff/kitchen login separate from the owner password.
-- **New: real server-side Razorpay payment verification** (was previously client-trusted only — see [Razorpay Payments](#razorpay-payments)).
-- **New:** per-table QR/deep-link ordering, CSV export for order history, live-updating owner dashboard (was navigation-triggered only), and a pytest suite + CI.
-- Seed menu prices are now realistic INR figures (the old seed data used USD-style price points like "2.50" under a ₹ symbol).
+| | Customer | Waiter | Kitchen | Cashier | Owner |
+|---|:-:|:-:|:-:|:-:|:-:|
+| Order from a table link, pay online, ask for the bill | ✅ | | | | |
+| Take orders for a table, takeaway tokens, accept / reject customer orders | | ✅ | | ✅ | ✅ |
+| Move a table, void a single item (reason required) | | ✅ | | ✅ | ✅ |
+| Kitchen board: new → preparing → ready → served | | ✅ | ✅ | ✅ | ✅ |
+| Take cash / card / UPI payments | | | | ✅ | ✅ |
+| Void a whole bill, close the day (cash count) | | | | ✅ | ✅ |
+| Give discounts, reports, order history + CSV, menu, tables, settings, staff accounts, audit log | | | | | ✅ |
 
----
+## How an order flows
 
-## Features
+1. **Customer** scans the table QR (a link like `https://your-café/#customer/T3`), picks items, taps **Place Order**.
+2. The order shows up on the staff **Requests** tab (with a sound). A waiter or cashier **accepts** it — or rejects it with a reason. Waiters' own orders skip this step. (Turn the check off in Settings if you don't want it.)
+3. The **Kitchen** tab shows each tap of *Place Order* as its own ticket ("round 2" for the second order on a table). Kitchen moves it New → Preparing → Ready → Served. Tickets can be printed on the kitchen printer.
+4. The customer sees the status of each item on their phone, can order again, and taps **Request bill** or **Pay online**.
+5. The cashier opens the table's **Bill & payment**, adds one or more payments (cash with change-due helper, card, UPI, Razorpay). When the payments cover the total, the bill closes, gets an invoice number (`INV/26-27/00001`, restarting every 1 April) and prints.
+6. At closing time the cashier or owner opens **Day close**, counts the drawer, and the app records the variance.
 
-### Three portals, one app
-- **Landing screen** lets whoever opens the site choose **Customer**, **Kitchen**, or **Owner**.
-- **Customer portal** — menu browsing and ordering only. No password, no admin surface. Mobile-friendly.
-- **Kitchen portal** — password-protected with a separate, lower-privilege password. Live ticket queue only; can't touch the menu, reports, order history, or discount requests.
-- **Owner portal** — password-protected. Everything else lives here, plus everything Kitchen can do.
-- Shortcuts: opening the site at `#customer`, `#kitchen`, or `#owner` jumps straight to that portal. `#customer/T5` opens the customer portal locked to Table 5 (see [QR / table links](#qr--table-links)).
+Mistakes are **voided with a reason**, never deleted, so the books always reconcile. Every login, payment, void, discount and settings change is in the **audit log**.
 
-### Order Management
-- Browse menu by category with live search, small icon for every item
-- Items with **modifiers** (e.g. Size, Add-ons) open a quick customize picker; price updates live as you choose
-- Add / remove items, adjust quantities on the fly
-- Table selector is a dropdown, Table 1–10 (hidden/locked when opened via a per-table link)
-- Apply discounts before checkout
-- **Single "Place Order" checkout**: pick Cash / Card / UPI / Online inline and the order is placed and marked paid in one step
+## Highlights
 
-### Item Modifiers
-- Owner defines option groups per item when adding it — "pick one" (e.g. Size) or "pick any" (e.g. Add-ons), each option with its own price delta
-- Prices are always resolved server-side from the item's own stored modifier definitions — a request can say *which* options it wants, never what they cost
-
-### Kitchen Display
-- Live queue of every table with an active tab, oldest first, auto-refreshing
-- Each ticket shows items, quantities, modifiers, and time elapsed
-- One tap advances a ticket through New → Preparing → Ready → Served
-- Accessible from the Kitchen portal (staff password) or the Owner portal (Kitchen tab)
-
-### Menu Management (Owner portal)
-- Add items with a name, price, description, category, optional modifiers, and a small icon (33 to choose from)
-- Toggle availability, delete items (blocked with a clear message if the item has order history)
-- Seeded with 40 menu items across 5 categories on first run
-
-### Receipts
-- Auto-generated itemised receipt per order, including payment method and any modifiers chosen
-- Shows subtotal, 5% GST, discount, and grand total
-- Print-ready modal
-
-### Sales Reporting (Owner portal)
-- Revenue, order count, average ticket size, tax collected
-- Top-5 selling items (by quantity and revenue)
-- Daily revenue bar chart — switchable between Today / 7 days / 30 days
-
-### Order History (Owner portal)
-- Sorted by date (toggle newest/oldest first)
-- Small calendar to jump to any specific day's orders
-- **Export to CSV** for accounting/reconciliation
-- Delete a past order record
-- Shows who placed each order (customer / owner) and how it was paid
-
-### Table Tabs
-- Each table keeps a running, unpaid "tab" — the customer can order in multiple
-  rounds (coffee now, dessert later) and everything accumulates onto one bill
-- Switching tables shows that table's own in-progress order only; nothing
-  bleeds between tables
-- A database-level constraint (not just application logic) guarantees at most
-  one open tab per table, even under concurrent requests
-- While ordering, the customer never sees a running total — prices only
-  appear at **View Bill & Pay**, which pulls the real accumulated tab
-
-### QR / Table Links
-- Owner → Menu → Tables & Servers has a **Copy ordering link** button per table
-- That link (`#customer/T5`) opens the customer portal pre-locked to that table — no table dropdown, no risk of a customer accidentally (or deliberately) ordering onto a different table's tab
-- Paste the link into any QR generator to print a physical code per table
-
-### Payment (Cash / Card / UPI / Online via Razorpay)
-- Customers choose **Cash** or **Online** at Pay Bill; Owner also has **Card** and **UPI** for recording counter payments
-- Online payment opens Razorpay Checkout for a server-computed order (see [Razorpay Payments](#razorpay-payments)) and is signature-verified server-side before being accepted
-
-### Discount Requests
-- Customer can request a discount on their current tab from the Pay Bill screen
-- Owner sees it on the **Requests** tab with the table number and live order
-  amount, and approves with a specific percentage (or declines)
-- Once approved, the percentage is applied automatically to that table's bill
-- The owner dashboard now polls in the background, so a new request shows up without needing to switch views
-
-### Servers &amp; Reviews
-- Each table (1–10) has an assigned server, managed from Owner → Menu →
-  Tables &amp; Servers
-- The customer sees "Your server: [name]" once they pick a table
-- After paying, the customer can rate the server and the cafe (1–5 stars) and
-  leave a comment; Owner sees all reviews plus averages under Reports
+- **Server-side money.** Prices, modifiers, discounts and GST are computed on the server only; a tampered request can't change what a customer pays.
+- **GST invoices.** Enter your GSTIN, FSSAI number and rate in Settings → bills print as *TAX INVOICE* with the CGST/SGST split; without a GSTIN they print as *BILL*. Prices are entered **excluding** GST.
+- **Split and partial payments**, each recorded in a payments ledger (who took it, when, UTR / card reference).
+- **Online payments with Razorpay**, signature-verified on the server, plus a webhook so a bill still settles if the customer closes the page.
+- **Reports by paid time** (so a bill opened at 11 pm and paid at 12:30 am counts on the day it was paid), top items, payment mix, order history with CSV export.
+- **Works on phones, tablets and desktops**, installs as an app (PWA), shows a banner when the connection drops and blocks changes while offline instead of silently losing them.
+- **Audited and revocable**: roles, 12-hour sessions, password change signs a user out everywhere, login attempts are rate-limited.
 
 ---
 
-## Tech Stack
+## Run it
 
-| Layer    | Technology                  |
-|----------|-----------------------------|
-| Backend  | Python 3.11+, Flask 3, PostgreSQL (pooled via `psycopg2.pool`) |
-| Frontend | HTML5, CSS3 (custom, responsive), Vanilla JS (ES2020) |
-| Database | PostgreSQL via `psycopg2` (Neon in production) |
-| Auth     | Stdlib HMAC-signed tokens (no extra dependency) — two roles, owner and staff |
-| Payments | Razorpay Checkout + server-side order creation/signature verification (stdlib `urllib`, no SDK dependency) |
-| Testing  | pytest against a real Postgres instance; GitHub Actions CI |
-| Fonts    | Playfair Display + DM Sans (Google Fonts) |
+### A. Docker on a café computer (recommended)
+
+One machine in the café runs the app and the database; every phone and tablet on the same Wi-Fi opens `http://<that machine's IP>:5000`. No internet needed to take orders, no monthly hosting bill, and your data stays in the café.
+
+```bash
+cp .env.example .env        # then edit it: DB_PASSWORD, OWNER_PASSWORD, STAFF_PASSWORD, SECRET_KEY
+docker compose up -d --build
+```
+
+Open `http://localhost:5000` on that computer and log in as **owner**. To update later: `git pull && docker compose up -d --build`. The database lives in a Docker volume, so it survives rebuilds — but see [Backups](#backups).
+
+Plain `http://` on the Wi-Fi is fine for ordering and staff use. Installing the app to a home screen and the offline cache need HTTPS (or `localhost`); put Caddy / Cloudflare Tunnel / Tailscale in front if you want that.
+
+### B. Without Docker
+
+Needs Python 3.11+ and a PostgreSQL database (local, or a free [Neon](https://neon.tech) one).
+
+```bash
+cp .env.example .env        # fill in DATABASE_URL, OWNER_PASSWORD, STAFF_PASSWORD, SECRET_KEY
+./start_mac_linux.sh        # or start_windows.bat
+```
+
+It serves the app and the API together on `http://localhost:5000` (`python backend/serve.py`, a production server — Flask's built-in one is only for development).
+
+### C. Vercel + Neon (cloud)
+
+`vercel.json` is set up for it: `/api/*` goes to the Flask function, everything else is served from `frontend/`. Add `DATABASE_URL`, `OWNER_PASSWORD`, `STAFF_PASSWORD`, `SECRET_KEY` (and the Razorpay keys) as environment variables and deploy.
+
+Know the limits before using it for a real café:
+
+- **Vercel's free Hobby plan is for non-commercial use only**; a business needs the Pro plan ([Vercel fair use](https://vercel.com/docs/limits/fair-use-guidelines)).
+- **Neon's free plan suspends the database after 5 minutes without queries** (waking takes a few hundred milliseconds) and includes 100 compute-hours per month ([Neon scale to zero](https://neon.com/docs/introduction/scale-to-zero)). Staff screens refresh every 5 seconds while open, so during opening hours the database never sleeps — a café open 12 hours a day can burn through that allowance. Use a paid Neon plan, or option A.
+- Rate limits are counted per server instance (in memory), so on serverless they're a best-effort guard rather than a hard one.
 
 ---
 
-## Project Structure
+## First-day checklist
+
+1. **Log in as `owner`** and open **Users**: set real passwords (the bootstrap `OWNER_PASSWORD` / `STAFF_PASSWORD` are only used to create the first two accounts), and add a login for each waiter and cashier.
+2. **Settings**: café name, address, phone, **GSTIN**, FSSAI, SAC code and **GST rate**.
+   **Not GST-registered, or on the composition scheme? Set the GST rate to 0** — the default is 5%, and you must not charge customers tax you can't collect.
+   Whether the 5% applies before or after a discount is a tax-treatment question; confirm it with your accountant.
+3. **Menu**: categories, items, sizes / add-ons. **Tables**: add, remove, name your tables, assign a waiter to each.
+4. **Table QR codes**: Tables → *Copy ordering link* for each table → paste it into any QR-code generator → print and stick on the table. (A link with the table in it locks the customer to that table.)
+5. **Rehearse** with test orders on every role. Then wipe them: `python scripts/reset_transactions.py` (or `docker compose exec app python /app/scripts/reset_transactions.py`). It deletes orders, payments, reports and the audit log, restarts invoice numbers at 00001, and keeps your menu, tables, settings and staff.
+6. **Printer**: see [Printing](#printing). **Backups**: see [Backups](#backups) — set them up *before* the first real sale.
+
+## Printing
+
+Bills and kitchen tickets print through the browser, sized for an 80 mm thermal roll (`@page { size: 80mm auto }`).
+
+1. Install the thermal printer's driver and make it the computer's default printer.
+2. In the browser's print dialog choose that printer, paper size = the 80 mm roll, margins = none, and untick headers/footers.
+3. To skip the dialog entirely, start Chrome with `--kiosk-printing` (bills then print straight to the default printer).
+
+I could only test the print layout with browser print emulation, not on a physical printer — do a test print before opening.
+
+## Online payments (Razorpay)
+
+1. Get the key id and secret from the Razorpay dashboard (use **test mode** keys first) and set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`. The **Online** button appears once both are set.
+2. Recommended: add a webhook in Razorpay → `https://YOUR-DOMAIN/api/razorpay/webhook`, event `payment.captured`, and put its secret in `RAZORPAY_WEBHOOK_SECRET`. Without it, a payment is only recorded if the customer's browser reports it back.
+3. How it works: the server creates the Razorpay order for the bill's *current* balance; the browser opens Razorpay Checkout; the server verifies Razorpay's signature (and the amount) before recording anything. A forged request can't mark a bill paid, and a payment that arrives twice (browser + webhook) is only recorded once.
+
+Razorpay needs a public HTTPS address, so online payment is for option C or a café server exposed through a tunnel. Cash / card / UPI work everywhere.
+
+## Backups
+
+Your sales history is in the database; **back it up**.
+
+```bash
+scripts/backup.sh                       # → backups/cafepos-20261220-030000.dump (keeps the newest 30)
+scripts/restore.sh backups/cafepos-….dump
+```
+
+- Uses `DATABASE_URL` (needs `pg_dump` 16+ installed); with the Docker install it dumps from the database container instead.
+- Run it every night: `0 3 * * * cd /path/to/cafe-pos && scripts/backup.sh >> backups/backup.log 2>&1` (cron; on Windows use Task Scheduler).
+- **Copy the `backups/` folder off the machine** (USB drive, cloud folder). A backup on the same disk doesn't survive that disk.
+- A backup you've never restored is a hope, not a backup: run `scripts/restore.sh` into a scratch database once, and again after major upgrades. `scripts/check_backup.sh` does this round trip automatically (CI runs it).
+- Neon also keeps a short point-in-time history on its own, but that is not a substitute for your own copy.
+
+Locked out? `python scripts/reset_password.py owner` (Docker: `docker compose exec app python /app/scripts/reset_password.py owner`).
+
+---
+
+## Configuration
+
+Set in `.env` (see [.env.example](.env.example)) or the host's environment.
+
+| Variable | Needed | What it does |
+|---|---|---|
+| `DATABASE_URL` | yes | Postgres connection string (Docker sets it for you) |
+| `DB_PASSWORD` | Docker | Password for the bundled Postgres (letters and digits only) |
+| `OWNER_PASSWORD`, `STAFF_PASSWORD` | first start | Create the `owner` and `kitchen` logins when there are no users. Not read again afterwards. |
+| `SECRET_KEY` | recommended | Signs login sessions. Changing it signs everyone out. |
+| `CAFE_TZ` | no | Time zone for "business day" (default `Asia/Kolkata`) |
+| `SEED_DEMO` | no | `1` fills an *empty* database with a demo menu and sample sales |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | for Online | Enable Razorpay |
+| `RAZORPAY_WEBHOOK_SECRET` | recommended with Razorpay | Verifies Razorpay's webhook |
+| `TRUST_PROXY` | behind a proxy | `1` = trust `X-Forwarded-For` for rate limits. Only when your proxy overwrites that header; otherwise anyone can forge it. |
+| `HOST`, `PORT`, `HOST_PORT`, `DB_POOL_MAX` | no | Bind address, port, Docker host port, DB pool size |
+
+## Security notes
+
+- Passwords are hashed; sessions are signed tokens that expire after 12 hours and die immediately when the password is changed or the account is disabled.
+- Wrong passwords are throttled (8 per account / 30 per address per 15 minutes) and recorded in the audit log.
+- Customers have no login. They can't change prices, take cash, or open anyone's receipt (receipts need the order's own token).
+- User-supplied text is HTML-escaped everywhere it is displayed.
+- Over the internet, always serve it over HTTPS. Change the bootstrap passwords on day one.
+
+## Known limits
+
+- One GST rate for the whole menu (no per-item rates or HSN codes); prices exclude GST.
+- Table links aren't secret: anyone who knows another table's link could order for it. That's why customer orders wait for a waiter to accept them — keep that setting on.
+- No inventory, loyalty, multi-branch, reservation or staff-attendance features.
+- No bank / UPI reconciliation: UPI and card payments are recorded by the cashier.
+- Screens refresh by polling (every 5 seconds for staff, 10 for customers), not websockets. Fine for a café on a LAN or server; wasteful on serverless.
+- Printing goes through the browser, not a direct ESC/POS connection.
+- The kitchen can't step a ticket backwards; ask a cashier to void and re-enter.
+
+---
+
+## Development
 
 ```
 cafe-pos/
-├── .github/workflows/
-│   └── tests.yml          # CI: pytest + api/backend drift check, on every push
-├── api/
-│   ├── index.py            # Vercel serverless entry point
-│   └── app.py               # Flask app — deployed copy, kept in sync via scripts/sync_backend.sh
-├── backend/
-│   ├── app.py                # Flask app — THE source of truth, edit this one
-│   ├── requirements.txt
-│   └── tests/                # pytest suite (real Postgres, not mocked)
-├── frontend/
-│   └── index.html          # single-file SPA (icons, portals, everything)
-├── scripts/
-│   └── sync_backend.sh     # copies backend/app.py -> api/app.py; --check mode for CI
-├── requirements.txt         # used by Vercel's build (mirrors backend/requirements.txt)
-├── vercel.json               # routes /api/** to api/index.py, everything else to frontend/
-├── schema.sql                 # standalone DB schema reference (app also self-creates/migrates this)
-├── .env.example                # copy to .env locally
-└── README.md
+├── backend/            Flask app (app.py is the source of truth), serve.py, tests/
+├── frontend/           index.html (the whole SPA), manifest, service worker, icons
+├── api/                Vercel entry point; api/app.py is a COPY of backend/app.py (see below)
+├── scripts/            backup / restore / reset tools, sync_backend.sh
+├── e2e/                browser tests (Playwright)
+├── Dockerfile, docker-compose.yml
+├── schema.sql          reference copy of the schema (the app creates and upgrades its own tables)
+└── vercel.json
 ```
 
-### Why `api/app.py` is a separate file, not an import
-
-This project's `vercel.json` uses Vercel's legacy `builds` array config. Per Vercel's own docs, once `builds` is specified, **only that builder's own output is bundled** — `functions`/`includeFiles` (the mechanism that would let `api/index.py` cleanly import `../backend/app.py`) can't even be combined with `builds`. Rather than gamble with the only deployment path this app has, `api/app.py` stays a real, physical file, and staying in sync is enforced by tooling instead of memory:
+**Tests**
 
 ```bash
-./scripts/sync_backend.sh          # copy backend/app.py -> api/app.py
-./scripts/sync_backend.sh --check  # fails if they've drifted (what CI runs)
+# API tests — real Postgres, not mocks (the database name must contain "test": the suite wipes tables)
+cd backend && DATABASE_URL=postgresql://postgres:postgres@localhost:5432/cafepos_test \
+  OWNER_PASSWORD=testowner123 STAFF_PASSWORD=teststaff123 pytest
+
+# Browser tests — customer → waiter → kitchen → cashier → receipts → day close → owner screens → phone layouts
+pip install -r e2e/requirements.txt && playwright install chromium
+ADMIN_URL=postgresql://postgres:postgres@localhost:5432 e2e/run.sh      # CHROME=/path/to/chrome to use your own browser
+
+# Backup/restore round trip
+ADMIN_URL=postgresql://postgres:postgres@localhost:5432 scripts/check_backup.sh
 ```
 
-Run the first one after editing `backend/app.py`, before committing. CI will catch it if you forget.
+GitHub Actions runs the API tests, the backup round trip, a Docker build and the copy check on every push and pull request. The browser tests are not in CI; run them before releasing UI changes.
 
----
+**Why `api/app.py` is a copy.** `vercel.json` uses Vercel's legacy `builds` config, which bundles only each builder's own output, so `api/index.py` can't import `../backend/app.py`. Edit `backend/app.py`, then run `./scripts/sync_backend.sh` (CI runs `--check` and fails if they differ).
 
-## Getting Started
+**The database** is created and upgraded on startup (`init_db`), only ever *adding* tables and columns, so an older deployment keeps working against a newer database. Timestamps are stored as naive UTC; the café's business day comes from `CAFE_TZ`.
 
-### 1. Clone / download
+<details>
+<summary><b>API reference</b> (all under <code>/api</code>; errors are <code>{"error": code, "message": text}</code>)</summary>
 
-```bash
-git clone https://github.com/ankitghosh1809/cafe-pos.git
-cd cafe-pos
-```
+| Method | Path | Who |
+|---|---|---|
+| POST | `/login` | anyone (rate-limited) |
+| GET / PUT | `/me`, `/me/password` | any staff |
+| GET / POST / PUT | `/users`, `/users/<id>` | owner |
+| GET | `/config`, `/menu`, `/tables`, `/health` | anyone |
+| GET | `/tables/status` | owner, cashier, waiter |
+| GET | `/tables/<t>/tab` | anyone (a table's open bill) |
+| POST | `/tables/<t>/items` | anyone — one *Place Order* tap = one kitchen round |
+| GET | `/tickets/pending` | owner, cashier, waiter |
+| POST | `/tickets/<id>/approve`, `/tickets/<id>/reject` | owner, cashier, waiter |
+| GET | `/kitchen/queue` | all staff |
+| PATCH | `/tickets/<id>/status` | all staff |
+| POST | `/orders/<id>/items/<row>/void` | owner, cashier, waiter (reason required) |
+| POST | `/orders/<id>/void` | owner, cashier |
+| POST | `/orders/<id>/move`, `/takeaway` | owner, cashier, waiter |
+| GET | `/orders`, `/orders/<id>` | owner, cashier |
+| GET | `/orders/<id>/receipt` | owner, cashier — or anyone holding the order's receipt token |
+| POST | `/tables/<t>/request-bill` | anyone |
+| POST | `/tables/<t>/pay` | `online`: anyone with a valid Razorpay signature; `cash` / `card` / `upi`: owner, cashier |
+| POST | `/tables/<t>/create-payment-order` | anyone (Razorpay order for the current balance) |
+| POST | `/razorpay/webhook` | Razorpay (HMAC-signed) |
+| POST / GET | `/tables/<t>/discount-request`, `/tables/<t>/discount-status` | anyone |
+| GET / POST | `/discount-requests`, `/discount-requests/<id>/resolve` | owner |
+| POST / GET | `/reviews` | anyone / owner |
+| POST / PUT / DELETE | `/menu/items[/<id>]`, `/categories[/<id>]` | owner |
+| GET / PUT | `/settings` | owner |
+| POST / PUT / DELETE | `/tables`, `/tables/<t>/server`, `/tables/<t>` | owner |
+| GET | `/reports/sales`, `/reports/order-history[/export]` | owner |
+| GET / POST | `/shifts/summary`, `/shifts/close` | owner, cashier |
+| GET | `/shifts`, `/audit` | owner |
 
-### 2. Backend setup
-
-```bash
-cd backend
-python -m venv venv
-source venv/bin/activate        # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-cp ../.env.example .env         # then edit .env — see below
-python app.py
-```
-
-The server starts at **http://localhost:5000**.
-Tables are created (or migrated, if the database already exists from before this update) automatically against whatever `DATABASE_URL` points to. On a brand-new database, the 40-item demo menu plus 30 days of sample orders are seeded too. If you're upgrading a database that already has orders in it, migration also folds any duplicate open tabs it finds down to one per table (a pre-existing bug this update fixes — see [changelog](#what-changed-in-this-update)) before adding the constraint that prevents new ones.
-
-### Owner password (required for the Owner portal)
-
-Set `OWNER_PASSWORD` in `.env` (or in Vercel's environment variables for the deployed site):
-
-```
-OWNER_PASSWORD=choose-a-real-password-here
-```
-
-There is deliberately **no built-in default password** — this repo is public, so a hardcoded fallback would mean anyone reading the source could log into any deployment that forgot to set one. Until `OWNER_PASSWORD` is set, the Owner login screen will show a message saying so instead of a generic "wrong password."
-
-### Staff / Kitchen password (optional, required for the Kitchen portal)
-
-```
-STAFF_PASSWORD=a-different-password-for-kitchen-staff
-```
-
-Same "no default" reasoning as above. Until this is set, the Kitchen login screen will say so. An owner token also works on every staff/kitchen route, so the owner never needs a second login.
-
-Optionally also set `SECRET_KEY` (any long random string) — used to sign login tokens. If you don't set one, it's derived from `OWNER_PASSWORD` so tokens still survive server restarts; a dedicated `SECRET_KEY` is still the more correct choice for a real deployment.
-
-### 3. Frontend
-
-Open `frontend/index.html` directly in your browser — no build step needed. You'll land on the portal picker; choose **Customer**, **Kitchen**, or **Owner**.
-
-### 4. Running tests
-
-```bash
-cd backend
-pip install pytest
-export DATABASE_URL=postgresql://postgres:postgres@localhost:5432/cafepos_test  # a scratch DB — TRUNCATEd between every test
-export OWNER_PASSWORD=testowner123
-export STAFF_PASSWORD=teststaff123
-export SECRET_KEY=any-string-for-local-testing
-pytest
-```
-
-Tests run against a real Postgres database (not a mock or SQLite stand-in) since the app leans on Postgres-specific features — JSONB, partial unique indexes, window functions — that a fake would let slide silently. CI (`.github/workflows/tests.yml`) spins up a disposable Postgres service container automatically; nothing extra to configure there.
-
----
-
-## Razorpay Payments
-
-The "Online" payment option uses [Razorpay Checkout](https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/). The flow is now the real, server-verified one:
-
-1. Tapping "Online" calls `POST /api/tables/:no/create-payment-order`, which computes the table's actual current total **server-side** and asks Razorpay to mint an order for exactly that amount.
-2. Checkout opens using that server-created order — it can only ever charge what the table actually owes, never a client-supplied figure.
-3. On completion, `POST /api/tables/:no/pay` verifies Razorpay's signature with HMAC-SHA256 against the `key_secret`, checked against the `razorpay_order_id` **this server minted for this order** (not one echoed back by the request) — Razorpay's own docs specifically call out verifying against your own stored order_id rather than a client-supplied one, since a signature from a real but unrelated payment could otherwise be replayed to settle a different bill.
-
-To turn this on, add both to your environment (locally in `.env`, and in Vercel):
-
-```
-RAZORPAY_KEY_ID=rzp_...
-RAZORPAY_KEY_SECRET=...          # never commit this or paste it in chat
-```
-
-`key_id` is safe client-side (same idea as a Stripe publishable key) and is served to the frontend via `GET /api/config`; `key_secret` never leaves the server. Until both are set, the Online option is hidden from checkout and `create-payment-order` returns a clear "not configured" error rather than silently failing.
-
----
-
-## API Reference
-
-### Auth
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/api/owner/login` | `{password}` → `{token, expires_in}`. Owner-only routes need `Authorization: Bearer <token>` |
-| GET | `/api/owner/verify` | Checks whether the current token is still valid |
-| POST | `/api/staff/login` | `{password}` → `{token, expires_in}`. Lower-privilege role: Kitchen queue only |
-| GET | `/api/config` | Public runtime config (Razorpay `key_id`, whether online payment is configured) |
-
-### Menu
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/api/menu` | Full menu with categories and modifiers (public — cached 30s) |
-| POST | `/api/menu/items` 🔒 | Add a menu item (`image_key` picks its icon, `modifiers` optional) |
-| PUT | `/api/menu/items/:id` 🔒 | Update name / price / availability / icon / modifiers |
-| DELETE | `/api/menu/items/:id` 🔒 | Remove an item (409 if it has order history) |
-
-### Orders
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/api/orders` 🔒 | List orders (filter by `?status=`) |
-| GET | `/api/orders/:id` 🔒 | Order detail with line items |
-| DELETE | `/api/orders/:id` 🔒 | Delete an order record |
-| PATCH | `/api/orders/:id/status` 🔒 | Manually override status |
-| PATCH | `/api/orders/:id/kitchen-status` 🔧 | Advance kitchen ticket status (`new`/`preparing`/`ready`/`served`) |
-| GET | `/api/orders/:id/receipt?token=...` | Formatted receipt — needs the order's own `receipt_token` unless called as owner |
-
-### Tables &amp; Tabs
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/api/tables` | All 10 tables with their assigned server |
-| PUT | `/api/tables/:no/server` 🔒 | Assign/rename a table's server |
-| GET | `/api/tables/status` 🔒 | Which tables have an open tab right now, for how much, and kitchen status |
-| GET | `/api/tables/:no/tab` | The table's current running order (or `null`) |
-| POST | `/api/tables/:no/items` | Append items to the table's tab — `{items:[{item_id, quantity, modifiers?}]}`, price always resolved server-side |
-| POST | `/api/tables/:no/create-payment-order` | Step 1 of online payment — mints a Razorpay order for the table's real current total |
-| POST | `/api/tables/:no/pay` | Settle the tab: `{payment_method, razorpay_payment_id?, razorpay_signature?}` |
-
-### Kitchen
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/api/kitchen/queue` 🔧 | Active tickets (open tabs not yet served), oldest first |
-
-### Discount Requests
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/api/tables/:no/discount-request` | Customer asks for a discount on their current tab |
-| GET | `/api/tables/:no/discount-status` | Poll the latest request's status for that table |
-| GET | `/api/discount-requests?status=pending` 🔒 | Owner's queue |
-| POST | `/api/discount-requests/:id/resolve` 🔒 | `{action: "approve"\|"deny", discount_percent?}` |
-
-### Reviews
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/api/reviews` | Submit a rating (`server_rating`/`cafe_rating` 1–5, `comment`) |
-| GET | `/api/reviews` 🔒 | All reviews + average ratings |
-
-### Reports
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/api/reports/sales?period=today\|week\|month` 🔒 | Revenue summary + top items + daily chart |
-| GET | `/api/reports/order-history?page=1&per_page=15&sort=desc&date=YYYY-MM-DD` 🔒 | Paginated, sortable, optionally filtered to one day |
-| GET | `/api/reports/order-history/export?date=YYYY-MM-DD` 🔒 | Same data as CSV |
-
-🔒 = requires owner token. 🔧 = requires owner **or** staff token.
-
----
-
-## Database Schema
-
-```sql
-categories        (id, name, icon)
-menu_items        (id, category_id, name, description, price, available, image_key, modifiers, created_at)
-orders             (id, table_no, customer, status, kitchen_status, subtotal, tax, discount, discount_percent,
-                    total, payment_method, payment_ref, razorpay_order_id, receipt_token, placed_by, notes,
-                    created_at, billed_at, paid_at)
-order_items        (id, order_id, item_id, quantity, unit_price, line_total, modifiers)
-table_servers      (table_no, server_name)
-discount_requests  (id, table_no, order_id, requested_amount, status, discount_percent, created_at, resolved_at)
-reviews            (id, order_id, table_no, server_name, server_rating, cafe_rating, comment, created_at)
-```
-
-Foreign key constraints are enforced by Postgres (`ON DELETE CASCADE` for order line items/discount requests, `ON DELETE RESTRICT` for categories/menu items so historical orders can't be orphaned). A partial unique index (`orders(table_no) WHERE status='open'`) guarantees at most one open tab per table at the database level, not just in application logic.
-
-Every new column/table across every feature round is added automatically via `CREATE TABLE IF NOT EXISTS` / `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` on startup, so upgrading an existing database is a non-event — nothing is dropped or re-seeded. The one-open-tab constraint specifically checks for and resolves any pre-existing duplicate open orders before adding itself, so it won't fail to apply on a database that's been live since before this fix.
-
----
+</details>
 
 ## Performance
 
-The original version opened a brand-new database connection for **every single query** — loading the menu alone opened 6 separate connections (1 for categories + 1 per category). Against a remote Postgres instance (Neon), each new connection pays a real network round trip + TLS handshake, so this added up fast.
-
-This version uses a small pooled connection (reused across queries, with automatic retry if Neon has dropped an idle connection) and consolidates what used to be several queries into one wherever possible:
-- Menu load: 6 queries → 1 (single `JOIN` instead of one query per category)
-- Placing an order: up to 8 queries → 3 (batched line-item insert + a single combined order+items read-back)
-- Order history: 2 queries → 1 (row count folded into the same query via a window function)
-
-Measured locally against Postgres with an artificial ~55ms connection-setup delay added (to approximate the network+handshake cost of a remote Neon connection), this cut menu-load time by roughly 85–99% and order-placement time by roughly 98%, depending on cache state. The menu response is also cached in-memory for 30 seconds (invalidated instantly on any menu edit), and Reports/History cache their last result for 20 seconds so flipping between tabs doesn't re-hit the database every time.
-
-For production, also point `DATABASE_URL` at Neon's **pooled** connection string (the `-pooler` host Neon gives you) rather than the direct one — it stacks with the pooling above.
-
----
-
+Database connections are pooled (reused, with a retry if Neon dropped an idle one), queries are consolidated (the menu loads in one `JOIN`), the menu response is cached for 30 seconds (cleared on any menu edit), and reports cache their last result for 20 seconds. On Neon, use the **pooled** connection string (the host with `-pooler`).
 
 ## Author
 
-Built as a portfolio project demonstrating:
-- RESTful API design with Flask, including a two-role auth layer built from stdlib primitives
-- Relational DB design, raw SQL queries, and safe zero-downtime schema migrations — including self-healing a pre-existing data-integrity bug during migration rather than just failing on it
-- Security-conscious backend design: server-authoritative pricing, output escaping, access-token-gated resource access, and third-party payment signature verification
-- Connection-pooling and query-count optimization against a real remote Postgres provider (Neon)
-- Single-page frontend architecture (no framework) with role-gated views and a responsive, mobile-first ordering flow
-- Real-time bill calculation, payment collection, and receipt generation
-- Business analytics via aggregated SQL reporting
-- Automated testing (pytest against a real database) and CI (GitHub Actions)
-
-## 🌐 Live Demo
-[https://cafe-pos-lake.vercel.app](https://cafe-pos-lake.vercel.app)
+Built as a portfolio project: a REST API with role-based access built from stdlib primitives, relational design with raw SQL and safe additive migrations, server-authoritative pricing and payment verification, a framework-free single-page front end, and automated API and browser tests with CI.
