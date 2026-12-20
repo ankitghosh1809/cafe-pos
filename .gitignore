@@ -19,3 +19,10 @@ Thumbs.db
 .idea/
 *.swp
 .vercel
+
+# Browser tests
+e2e/shots/
+e2e/server.log
+
+# Backups
+backups/

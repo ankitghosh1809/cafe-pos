@@ -1,20 +1,26 @@
 @echo off
-echo.
-echo  ===  Brew ^& Co. POS — Setup  ===
-echo.
+cd /d "%~dp0"
+
+if not exist .env (
+  copy .env.example .env > nul
+  echo Created .env - open it, fill in DATABASE_URL, OWNER_PASSWORD, STAFF_PASSWORD and SECRET_KEY, then run this again.
+  pause
+  exit /b 1
+)
+
+findstr /b /r "DATABASE_URL=." .env > nul || (
+  echo Set DATABASE_URL in .env - remove the # in front of that line - then run this again.
+  pause
+  exit /b 1
+)
 
 cd backend
-
-echo [1/3] Creating virtual environment...
-python -m venv venv
+if not exist venv python -m venv venv
 call venv\Scripts\activate
+pip install -q -r requirements.txt
 
-echo [2/3] Installing dependencies...
-pip install -r requirements.txt
-
-echo [3/3] Initialising database and starting server...
 echo.
-echo  Backend running at http://localhost:5000
-echo  Open frontend\index.html in your browser
+echo   Cafe POS  -^>  http://localhost:5000
+echo   Other devices on the same Wi-Fi: http://^<this computer's IP address^>:5000
 echo.
-python app.py
+python serve.py

@@ -1,22 +1,23 @@
 #!/usr/bin/env bash
+# Run the café app on this machine without Docker. Needs Python 3.11+ and a Postgres database.
 set -e
+cd "$(dirname "$0")"
 
-echo ""
-echo "  ===  Brew & Co. POS — Setup  ==="
-echo ""
+if [ ! -f .env ]; then
+  cp .env.example .env
+  echo "Created .env — open it, fill in DATABASE_URL, OWNER_PASSWORD, STAFF_PASSWORD and SECRET_KEY, then run this again."
+  exit 1
+fi
 
-cd "$(dirname "$0")/backend"
+grep -q '^DATABASE_URL=.' .env || { echo "Set DATABASE_URL in .env (remove the # in front of that line), then run this again."; exit 1; }
 
-echo "[1/3] Creating virtual environment..."
-python3 -m venv venv
+cd backend
+[ -d venv ] || python3 -m venv venv
 source venv/bin/activate
+pip install -q -r requirements.txt
 
-echo "[2/3] Installing dependencies..."
-pip install -r requirements.txt
-
-echo "[3/3] Starting backend server..."
 echo ""
-echo "  Backend → http://localhost:5000"
-echo "  Open frontend/index.html in your browser"
+echo "  Café POS  →  http://localhost:5000"
+echo "  Other devices on the same Wi-Fi: http://<this computer's IP address>:5000"
 echo ""
-python app.py
+python serve.py
