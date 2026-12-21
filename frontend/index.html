@@ -3,9 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Brew & Co. — POS</title>
+  <title>Café POS</title>
+  <meta name="theme-color" content="#1a0f0a" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icon-192.png" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;700&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet" />
+  <!-- non-blocking: with no internet the page renders at once in the fallback fonts -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;700&family=DM+Sans:wght@300;400;500;600&display=swap" media="print" onload="this.media='all'" />
 
   <style>
     /* ── reset & tokens ─────────────────────────────── */
@@ -1180,6 +1185,129 @@
     .kitchen-advance-btn { width: 100%; justify-content: center; }
 
     /* ══════════════════════════════════════════════════
+       v2: roles, tickets, dialogs, print, offline banner
+       (placed before the responsive block so media queries still win)
+    ══════════════════════════════════════════════════ */
+    .offline-banner {
+      background: var(--blush); color: white; text-align: center; font-size: .82rem; font-weight: 600;
+      height: 34px; line-height: 34px; padding: 0 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+    }
+    body.offline .needs-net { opacity: .45; pointer-events: none; }
+
+    .app { grid-template-rows: auto 1fr; height: calc(100vh - var(--banner-h, 0px)); }
+    .topbar { flex-wrap: wrap; row-gap: 0; }
+    .topbar .logo, .topbar .topbar-info { min-height: 64px; }
+    .logo { display: flex; align-items: center; max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
+    .topbar-tabs { max-width: 100%; overflow-x: auto; }
+    .topbar-tabs.two-row { order: 3; width: 100%; margin: 0 0 8px; padding-bottom: 2px; }
+    .tab-btn { white-space: nowrap; }
+    .view-area { grid-column: 1 / -1; }
+    .portal-exit { background: none; border: none; font-family: inherit; }
+    .btn-sm { padding: 6px 12px; font-size: .76rem; }
+    .btn-ghost { background: none; color: var(--roast); border: 1px solid var(--border); }
+    .btn-ghost:hover { background: var(--border); }
+    .btn-danger { background: var(--blush); color: white; }
+    .btn-danger:hover { filter: brightness(.92); }
+    .btn-outline, .btn-primary, .btn-amber, .btn-ghost, .btn-danger { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+
+    /* status chips (order lines + kitchen tickets) */
+    .chip { display: inline-block; font-size: .62rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; padding: 2px 8px; border-radius: 999px; margin-top: 3px; }
+    .chip.pending   { background: #fff3cd; color: #856404; }
+    .chip.new       { background: #e3e9f7; color: #2a4a8a; }
+    .chip.preparing { background: rgba(232,164,74,.18); color: #a3690f; }
+    .chip.ready     { background: rgba(122,158,126,.22); color: #3f6b43; }
+    .chip.served    { background: #d4edda; color: #1e6b36; }
+    .chip.rejected, .chip.voided { background: #f8d7da; color: #721c24; }
+
+    /* order panel: new items on top, what's already on the tab below */
+    .order-items { flex: 1 1 0; min-height: 90px; }
+    .placed-box { flex: 1 1 0; min-height: 90px; overflow-y: auto; border-top: 1px dashed var(--border); background: var(--foam); padding: 10px 22px; }
+    .placed-head { display: flex; justify-content: space-between; font-size: .7rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+    .pl-row { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--border); font-size: .84rem; }
+    .pl-row.struck .pl-name { text-decoration: line-through; opacity: .6; }
+    .pl-side { display: flex; align-items: flex-start; gap: 8px; font-weight: 600; white-space: nowrap; }
+    .pl-reason { display: block; font-size: .7rem; color: var(--muted); font-style: italic; }
+    .placed-actions { display: flex; gap: 8px; flex-wrap: wrap; padding-top: 10px; }
+    .placed-empty { font-size: .8rem; color: var(--muted); padding: 8px 0; }
+
+    /* table strip additions */
+    .table-chip.active { outline: 2px solid var(--roast); outline-offset: 1px; }
+    .table-chip.takeaway { border-style: dashed; }
+    .table-chip.bill-req { border-color: var(--sage); }
+    .table-chip.add { color: var(--roast); border-style: dashed; display: flex; align-items: center; }
+    .tc-badge { display: block; font-size: .6rem; font-weight: 700; color: white; background: var(--blush); border-radius: 999px; padding: 1px 7px; margin-top: 3px; }
+    .tc-bill { display: block; font-size: .6rem; font-weight: 700; color: #3f6b43; }
+
+    /* dialogs (reason prompts, forms, confirmations) */
+    #dialogModal { z-index: 120; }
+    .dlg-body { font-size: .88rem; line-height: 1.45; margin-bottom: 12px; }
+    .dlg-field { margin-bottom: 12px; }
+    .dlg-field label { display: block; font-size: .72rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin-bottom: 5px; }
+    .dlg-field input:not([type=checkbox]), .dlg-field select, .dlg-field textarea {
+      width: 100%; padding: 10px 12px; border: 1.5px solid var(--border); border-radius: 8px;
+      font-family: inherit; font-size: .9rem; outline: none; background: white;
+    }
+    .dlg-field input:focus, .dlg-field select:focus, .dlg-field textarea:focus { border-color: var(--latte); }
+    .dlg-field .hint { font-size: .72rem; color: var(--muted); margin-top: 4px; }
+    .dlg-check label { display: flex; align-items: center; gap: 8px; text-transform: none; letter-spacing: 0; font-size: .88rem; color: var(--text); }
+    .dlg-err { display: none; color: #9c2f29; background: rgba(212,112,106,.14); border-radius: 8px; padding: 8px 12px; font-size: .8rem; margin-bottom: 10px; }
+    .dlg-err.show { display: block; }
+    .notice { background: rgba(232,164,74,.12); border: 1px solid var(--amber); border-radius: 10px; padding: 10px 14px; font-size: .82rem; margin: 10px 0; }
+
+    /* staff bill modal */
+    .pay-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+    .pay-fields .full { grid-column: 1 / -1; }
+    .change-due { font-size: .8rem; font-weight: 600; color: var(--roast); margin-top: 4px; min-height: 1em; }
+    .bill-row.paid { color: var(--sage); }
+    .bill-row.due { color: var(--blush); }
+    .bill-actions { display: grid; gap: 8px; margin-top: 14px; }
+
+    /* kitchen tickets, approvals */
+    .kitchen-card.fresh { animation: kflash 1.1s ease 3; }
+    @keyframes kflash { 50% { box-shadow: 0 0 0 4px rgba(232,164,74,.55); } }
+    .kitchen-item-mods { font-size: .74rem; color: var(--muted); }
+    .kitchen-actions { display: flex; gap: 8px; }
+    .kitchen-actions .btn { flex: 1; }
+    .kitchen-actions .btn-ghost { flex: none; }
+    .tk-items { font-size: .84rem; margin-top: 6px; line-height: 1.5; }
+    .toolbar-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
+    .toolbar-row .grow { flex: 1; }
+
+    /* admin views */
+    .cat-row { display: flex; align-items: center; gap: 10px; padding: 9px 14px; border-bottom: 1px solid var(--border); font-size: .88rem; }
+    .cat-row:last-child { border-bottom: none; }
+    .cat-row .cat-count { color: var(--muted); font-size: .74rem; margin-left: auto; }
+    .panel-card { background: white; border: 1px solid var(--border); border-radius: var(--r); overflow: hidden; margin-bottom: 18px; }
+    .set-form { max-width: 720px; }
+    .data-wrap { background: white; border: 1px solid var(--border); border-radius: var(--r); overflow-x: auto; }
+    .num { text-align: right; white-space: nowrap; }
+    .muted { color: var(--muted); }
+    .pos { color: #1e6b36; } .neg { color: #9c2f29; }
+    .sound-on { color: var(--amber); }
+
+    /* receipt / invoice / KOT (shared by the modal and the print area) */
+    #printArea { display: none; }
+    .p-doc { font-family: 'Courier New', Courier, monospace; font-size: 13px; color: #000; line-height: 1.4; }
+    .p-center { text-align: center; }
+    .p-cafe { font-weight: 700; font-size: 1.25em; }
+    .p-small { font-size: .9em; }
+    .p-title { text-align: center; font-weight: 700; letter-spacing: .06em; margin: 8px 0; }
+    .p-hr { border-top: 1px dashed #000; margin: 7px 0; }
+    .p-row { display: flex; justify-content: space-between; gap: 8px; }
+    .p-row span:first-child { flex: 1; }
+    .p-row span:last-child { white-space: nowrap; }
+    .p-total { font-weight: 700; font-size: 1.1em; }
+    .p-mods { font-size: .9em; padding-left: 12px; }
+    /* the old -28px pulled the tag up over the café name */
+    .portal-tag { margin-top: 8px; }
+    /* a tall bill scrolls inside the card; keep Close / Print reachable */
+    .receipt-actions { position: sticky; bottom: 0; background: #fff; border-top: 1px solid var(--border); padding-top: 14px; }
+    .table-server-card .btn + .btn { margin-top: 6px; width: 100%; justify-content: center; font-size: .72rem; padding: 6px 8px; }
+    .tables-grid + .notice { margin-top: 14px; }
+    /* grid items may shrink below their content, so 11 tabs scroll inside the topbar instead of widening the page */
+    .app > * { min-width: 0; }
+
+    /* ══════════════════════════════════════════════════
        RESPONSIVE / MOBILE
        The customer portal is meant to be opened on a
        customer's own phone (QR / shared link), so it gets
@@ -1248,9 +1376,29 @@
       .receipt, #billModalCard, #customizeModalCard { max-width: 94vw !important; }
       .mod-edit-group-row { flex-direction: column; align-items: stretch; }
     }
+
+    @media (max-width: 860px) {
+      .app { grid-template-rows: auto auto 1fr; height: auto; }
+      .topbar .logo, .topbar .topbar-info { min-height: 0; }
+      .topbar-tabs.two-row { margin: 0; }
+      .view-area { padding: 18px 14px; }
+      .placed-box { max-height: 28vh; padding: 10px 16px; }
+      .pay-fields { grid-template-columns: 1fr; }
+      .history-table th, .history-table td { white-space: nowrap; }  /* the table scrolls sideways instead of wrapping dates */
+    }
+
+    @media print {
+      @page { size: 80mm auto; margin: 2mm; }
+      html, body { height: auto !important; overflow: visible !important; background: white !important; }
+      body > *:not(#printArea) { display: none !important; }
+      #printArea { display: block; }
+      .p-doc { font-size: 12px; width: 100%; }
+    }
+
   </style>
 </head>
 <body>
+<div class="offline-banner" id="offlineBanner" role="status" style="display:none">⚠ Can't reach the server — orders and payments are paused until the connection is back.</div>
 
 <!-- menu-item icon sprite (defined once, referenced via <use>) -->
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none"><symbol id="icon-espresso" viewBox="0 0 64 64"><circle cx="32" cy="32" r="30" fill="rgba(200,149,106,0.16)"/>
@@ -1439,49 +1587,43 @@
     <path d="M22 26h20l-2 10H24Z" fill="#3b1f12" stroke="#3b1f12" stroke-width="2" stroke-linejoin="round"/>
     <path d="M27 18q5-4 10 0" stroke="#8a7060" stroke-width="2" fill="none" stroke-linecap="round" opacity=".6"/>
 </symbol></svg>
-
 <!-- ════════════════════════════════════════════
      PORTAL LANDING
 ════════════════════════════════════════════ -->
 <div class="portal-screen" id="landingScreen">
   <div>
-    <div class="portal-logo">Brew <span>&amp;</span> Co.</div>
+    <div class="portal-logo" id="landingLogo">Brew <span>&amp;</span> Co.</div>
     <div class="portal-tag">POINT OF SALE</div>
   </div>
   <div class="portal-cards">
-    <div class="portal-card" id="pickCustomer">
+    <div class="portal-card" id="pickCustomer" role="button" tabindex="0">
       <div class="portal-card-icon">☕</div>
       <div class="portal-card-title">Customer</div>
       <div class="portal-card-desc">Browse the menu and place your order. No password needed.</div>
       <div class="portal-card-cta">START ORDERING →</div>
     </div>
-    <div class="portal-card" id="pickKitchen">
-      <div class="portal-card-icon">🍳</div>
-      <div class="portal-card-title">Kitchen</div>
-      <div class="portal-card-desc">View live tickets and update order status.</div>
-      <div class="portal-card-cta">KITCHEN LOGIN →</div>
-    </div>
-    <div class="portal-card" id="pickOwner">
+    <div class="portal-card" id="pickStaff" role="button" tabindex="0">
       <div class="portal-card-icon">🔐</div>
-      <div class="portal-card-title">Owner</div>
-      <div class="portal-card-desc">Manage the menu, take orders, and view reports &amp; history.</div>
-      <div class="portal-card-cta">OWNER LOGIN →</div>
+      <div class="portal-card-title">Staff</div>
+      <div class="portal-card-desc">Owner, cashier, waiter and kitchen sign in here with their own account.</div>
+      <div class="portal-card-cta">STAFF LOGIN →</div>
     </div>
   </div>
 </div>
 
 <!-- ════════════════════════════════════════════
-     LOGIN (shared by owner and kitchen/staff)
+     STAFF LOGIN
 ════════════════════════════════════════════ -->
-<div class="portal-screen" id="ownerLoginScreen" style="display:none">
-  <div class="login-card">
-    <div class="login-card-title" id="loginCardTitle">Owner Login</div>
-    <div class="login-card-sub" id="loginCardSub">Enter the owner password to continue.</div>
-    <div class="login-error" id="loginError"></div>
-    <input class="login-input" id="ownerPasswordInput" type="password" placeholder="Password" autocomplete="current-password" />
-    <button class="btn btn-primary" id="ownerLoginBtn" style="width:100%;justify-content:center;">Log In</button>
+<div class="portal-screen" id="loginScreen" style="display:none">
+  <form class="login-card" id="loginForm">
+    <div class="login-card-title">Staff login</div>
+    <div class="login-card-sub">Sign in with your own username and password.</div>
+    <div class="login-error" id="loginError" role="alert"></div>
+    <input class="login-input" id="loginUser" placeholder="Username" autocomplete="username" autocapitalize="none" spellcheck="false" />
+    <input class="login-input" id="loginPass" type="password" placeholder="Password" autocomplete="current-password" />
+    <button class="btn btn-primary needs-net" id="loginBtn" type="submit" style="width:100%;">Log In</button>
     <a class="login-back" id="backToLanding">← Back</a>
-  </div>
+  </form>
 </div>
 
 <!-- ════════════════════════════════════════════
@@ -1489,27 +1631,21 @@
 ════════════════════════════════════════════ -->
 <div class="app" id="appRoot" style="display:none">
 
-  <!-- top bar -->
   <header class="topbar">
-    <div class="logo">Brew <span>&amp;</span> Co.</div>
+    <div class="logo" id="topLogo">Brew <span>&amp;</span> Co.</div>
 
-    <div class="topbar-tabs" id="topbarTabs">
-      <button class="tab-btn active" data-view="pos" id="posViewBtn">☕  Order</button>
-      <button class="tab-btn" data-view="kitchen" id="kitchenTabBtn" style="display:none;">🍳  Kitchen<span class="tab-badge" id="kitchenBadge" style="display:none;">0</span></button>
-      <button class="tab-btn" data-view="menu" id="menuTabBtn" style="display:none;">🧾  Menu</button>
-      <button class="tab-btn" data-view="reports" id="reportsTabBtn" style="display:none;">📊  Reports</button>
-      <button class="tab-btn" data-view="history" id="historyTabBtn" style="display:none;">🗃  History</button>
-      <button class="tab-btn" data-view="requests" id="requestsTabBtn" style="display:none;">🔔  Requests<span class="tab-badge" id="requestsBadge" style="display:none;">0</span></button>
-    </div>
+    <div class="topbar-tabs" id="topbarTabs"></div>
 
     <div class="topbar-info">
       <span class="server-badge" id="serverBadge" style="display:none;">🧑‍🍳 <b id="serverBadgeName">—</b></span>
-      <span class="owner-chip" id="ownerChip" style="display:none;">Owner</span>
       <span style="color:var(--muted);font-size:.75rem;" id="tableInputLabel">Table</span>
-      <select class="table-input" id="tableInput"></select>
+      <select class="table-input" id="tableInput" aria-label="Table"></select>
       <span class="table-locked-badge" id="tableLockedBadge" style="display:none;"></span>
-      <span class="portal-exit" id="logoutBtn" style="display:none;">Log out</span>
-      <span class="portal-exit" id="exitPortalBtn">Switch portal</span>
+      <button class="portal-exit" id="soundBtn" style="display:none;"></button>
+      <span class="owner-chip" id="userChip" style="display:none;"></span>
+      <button class="portal-exit" id="pwBtn" style="display:none;">Password</button>
+      <button class="portal-exit" id="logoutBtn" style="display:none;">Log out</button>
+      <button class="portal-exit" id="exitPortalBtn">Switch portal</button>
     </div>
   </header>
 
@@ -1524,10 +1660,10 @@
     <div id="menuContent"><div class="loader">Loading menu…</div></div>
   </main>
 
-  <aside class="order-panel">
-    <div class="order-panel-handle" id="orderPanelHandle">Current Order · <span id="itemCountHandle">0 items</span></div>
+  <aside class="order-panel" id="orderPanel">
+    <div class="order-panel-handle" id="orderPanelHandle">Order · <span id="itemCountHandle">0 items</span></div>
     <div class="order-header">
-      <span class="order-title">Current Order</span>
+      <span class="order-title">New items</span>
       <span class="order-badge" id="itemCount">0 items</span>
     </div>
     <div class="order-items" id="orderItems">
@@ -1536,24 +1672,41 @@
         <div class="empty-text">Tap an item to add it</div>
       </div>
     </div>
+    <div class="placed-box" id="placedBox" style="display:none;"></div>
     <div class="order-footer">
-      <div class="discount-row" id="ownerDiscountRow" style="display:none;">
-        <label>Direct Discount (₹)</label>
-        <input class="discount-input" id="discountInput" type="number" min="0" step="0.5" placeholder="0.00" />
-      </div>
-      <div class="totals" id="totalsBox" style="display:none;"></div>
       <div class="action-btns">
         <button class="btn btn-outline" id="clearBtn">Clear</button>
-        <button class="btn btn-amber" id="placeOrderBtn" disabled style="flex:1;">Place Order</button>
+        <button class="btn btn-amber needs-net" id="placeOrderBtn" disabled style="flex:1;">Place Order</button>
       </div>
-      <button class="btn btn-primary" id="payBillBtn" style="width:100%;margin-top:10px;justify-content:center;">🧾 View Bill &amp; Pay</button>
+      <button class="btn btn-primary" id="payBillBtn" style="width:100%;margin-top:10px;">🧾 View bill</button>
     </div>
   </aside>
+
+  <!-- ── Requests (new orders + discounts) ───── -->
+  <section class="view-area" id="requestsView">
+    <div class="view-title">Requests</div>
+    <div class="view-sub">New customer orders waiting for your OK, and discount requests</div>
+    <div id="requestsContent"><div class="loader">Loading…</div></div>
+  </section>
+
+  <!-- ── Kitchen ──────────────────────────────── -->
+  <section class="view-area" id="kitchenView">
+    <div class="view-title">Kitchen</div>
+    <div class="view-sub">Live tickets, oldest first — tap the button to move a ticket along</div>
+    <div id="kitchenContent"><div class="loader">Loading…</div></div>
+  </section>
+
+  <!-- ── Day close ────────────────────────────── -->
+  <section class="view-area" id="closeView">
+    <div class="view-title">Day close</div>
+    <div class="view-sub">Count the drawer, see what was sold and how it was paid</div>
+    <div id="closeContent"><div class="loader">Loading…</div></div>
+  </section>
 
   <!-- ── Reports view ───────────────────────── -->
   <section class="view-area" id="reportsView">
     <div class="view-title">Sales Reports</div>
-    <div class="view-sub">Revenue, top items &amp; daily trends</div>
+    <div class="view-sub">Revenue, payment methods, top items &amp; daily trends</div>
     <div class="period-tabs">
       <button class="period-btn active" data-period="today">Today</button>
       <button class="period-btn" data-period="week">Last 7 Days</button>
@@ -1569,7 +1722,7 @@
   <!-- ── History view ───────────────────────── -->
   <section class="view-area" id="historyView">
     <div class="view-title">Order History</div>
-    <div class="view-sub">All billed and paid orders — sorted by date</div>
+    <div class="view-sub">Paid, billed and voided bills — sorted by date</div>
     <div class="history-toolbar">
       <select class="sort-select" id="historySortSelect">
         <option value="desc">Newest first</option>
@@ -1591,18 +1744,24 @@
     <div id="historyContent"><div class="loader">Loading…</div></div>
   </section>
 
-  <!-- ── Menu management view (owner only) ─────── -->
-  <section class="view-area" id="menuMgmtView">
-    <div class="view-title">Menu Management</div>
-    <div class="view-sub">Add, edit, or remove menu items</div>
+  <!-- ── Menu management (owner) ─────────────── -->
+  <section class="view-area" id="menuView">
+    <div class="view-title">Menu</div>
+    <div class="view-sub">Categories and items</div>
+
+    <div class="subsection-title">Categories</div>
+    <div class="panel-card" id="categoriesWrap"></div>
+
+    <div class="subsection-title">Items</div>
     <div class="mgmt-toolbar">
       <button class="btn btn-primary" id="toggleAddItemBtn">+ Add Item</button>
     </div>
     <div class="add-item-form" id="addItemForm">
+      <div class="subsection-title" id="itemFormTitle" style="margin-top:0;">New item</div>
       <div class="form-grid">
         <div class="form-field">
           <label>Name</label>
-          <input id="newItemName" placeholder="e.g. Iced Mocha" />
+          <input id="newItemName" placeholder="e.g. Iced Mocha" maxlength="200" />
         </div>
         <div class="form-field">
           <label>Category</label>
@@ -1614,7 +1773,7 @@
         </div>
         <div class="form-field">
           <label>Description</label>
-          <input id="newItemDesc" placeholder="Short description" />
+          <input id="newItemDesc" placeholder="Short description" maxlength="2000" />
         </div>
       </div>
       <div class="form-field" style="margin-bottom:12px;">
@@ -1632,23 +1791,34 @@
       </div>
     </div>
     <div class="mgmt-table-wrap" id="mgmtTableWrap"></div>
-
-    <hr class="section-divider" />
-    <div class="subsection-title">Tables &amp; Servers</div>
-    <div class="tables-grid" id="tablesServersGrid"></div>
   </section>
 
-  <!-- ── Discount Requests view (owner only) ───── -->
-  <section class="view-area" id="requestsView">
-    <div class="view-title">Discount Requests</div>
-    <div class="view-sub">Approve or decline discounts customers have asked for</div>
-    <div id="requestsContent"><div class="loader">Loading…</div></div>
+  <!-- ── Tables (owner) ───────────────────────── -->
+  <section class="view-area" id="tablesView">
+    <div class="view-title">Tables &amp; servers</div>
+    <div class="view-sub">Add or remove tables, assign servers, copy each table's ordering link</div>
+    <div id="tablesContent"><div class="loader">Loading…</div></div>
   </section>
 
-  <section class="view-area" id="kitchenView">
-    <div class="view-title">Kitchen</div>
-    <div class="view-sub">Live tickets, oldest first — tap to advance status</div>
-    <div id="kitchenContent"><div class="loader">Loading…</div></div>
+  <!-- ── Settings (owner) ─────────────────────── -->
+  <section class="view-area" id="settingsView">
+    <div class="view-title">Settings</div>
+    <div class="view-sub">Business details printed on every bill, and ordering rules</div>
+    <div id="settingsContent"><div class="loader">Loading…</div></div>
+  </section>
+
+  <!-- ── Users (owner) ────────────────────────── -->
+  <section class="view-area" id="usersView">
+    <div class="view-title">Staff accounts</div>
+    <div class="view-sub">Everyone signs in with their own account — disable it the day they leave</div>
+    <div id="usersContent"><div class="loader">Loading…</div></div>
+  </section>
+
+  <!-- ── Audit (owner) ────────────────────────── -->
+  <section class="view-area" id="auditView">
+    <div class="view-title">Activity log</div>
+    <div class="view-sub">Logins, payments, voids, price and settings changes — latest 100</div>
+    <div id="auditContent"><div class="loader">Loading…</div></div>
   </section>
 
 </div>
@@ -1673,29 +1843,51 @@
   <div class="receipt" id="receiptCard"></div>
 </div>
 
+<!-- ── Generic dialog (reasons, forms, confirmations) ── -->
+<div class="modal-backdrop" id="dialogModal">
+  <div class="receipt" id="dialogCard" role="dialog" aria-modal="true" style="max-width:400px;"></div>
+</div>
+
 <!-- ── Toast Container ───────────────────────── -->
 <div class="toast-container" id="toasts"></div>
 
+<!-- receipts and kitchen tickets are copied in here for printing -->
+<div id="printArea" aria-hidden="true"></div>
 
-<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+
 <script>
 /* ══════════════════════════════════════════════════
    CONFIG
 ══════════════════════════════════════════════════ */
 const API = (location.protocol === "file:") ? "http://localhost:5000/api" : "/api";
 const CACHE_TTL = 20000;
-let RAZORPAY_KEY_ID = null;       // fetched from /api/config — the key_id is public/safe, unlike the secret
-let RAZORPAY_CONFIGURED = false;
+const POLL_MS = 5000;       // staff screens refresh this often (paused while the tab is hidden)
+const CUSTOMER_POLL_MS = 10000;
+let CFG = { cafe_name: "Brew & Co.", tax_rate: 5, razorpay_key_id: null, razorpay_configured: false,
+            customer_orders_need_approval: true, tz: "Asia/Kolkata" };
+
+// Which screens each role gets. Kitchen sees only the kitchen; the server enforces the same rules.
+const VIEWS = {
+  pos: ["☕", "Order"], kitchen: ["🍳", "Kitchen"], requests: ["🔔", "Requests"], close: ["🧮", "Day close"],
+  reports: ["📊", "Reports"], history: ["🗃", "History"], menu: ["🧾", "Menu"], tables: ["🪑", "Tables"],
+  settings: ["⚙️", "Settings"], users: ["👥", "Users"], audit: ["📜", "Activity"],
+};
+const ROLE_VIEWS = {
+  owner: ["pos", "kitchen", "requests", "close", "reports", "history", "menu", "tables", "settings", "users", "audit"],
+  cashier: ["pos", "kitchen", "requests", "close"],
+  waiter: ["pos", "kitchen", "requests"],
+  kitchen: ["kitchen"],
+};
 
 /* ══════════════════════════════════════════════════
    STATE
 ══════════════════════════════════════════════════ */
-const TABLE_NUMBERS = Array.from({ length: 10 }, (_, i) => `T${i + 1}`);
+let tablesList  = [];       // active dine-in tables: [{table_no, server_name}]
+let serverMap   = {};       // { "T1": "Rahul", ... }
 let menuData    = [];
 let carts       = {};       // { "T1": { cartKey: {item, qty, modifiers}, ... }, ... } — per-table, unsent round
-let currentTable = "T1";
-let tableLocked = false;    // true when opened via a per-table QR link (#customer/T5) — hides the table dropdown
-let serverMap   = {};       // { "T1": "Rahul", ... }
+let currentTable = null;
+let tableLocked = false;    // true when opened via a per-table QR link (#customer/T5)
 let activeView  = "pos";
 let activeCat   = null;
 let searchQ     = "";
@@ -1704,37 +1896,48 @@ let histPage    = 1;
 let histSort    = "desc";
 let selectedDate = null;
 let calViewYear, calViewMonth;
-let ownerToken  = localStorage.getItem("bcOwnerToken") || null;
-let staffToken  = localStorage.getItem("bcStaffToken") || null;
-let portalMode  = null;     // "customer" | "owner" | "kitchen"
-let receiptTokens = {};     // { orderId: "receipt_token" } — needed to view a receipt (IDOR fix)
-let pendingModifierItem = null; // menu item currently open in the customize modal
-let kitchenPollTimer = null;
-let ownerLivePollTimer = null;
+let token       = localStorage.getItem("bcToken") || null;
+let me          = null;     // signed-in staff user {id, username, display_name, role}
+let portalMode  = null;     // "customer" | "staff"
+let receiptTokens = {};     // { orderId: "receipt_token" }
+let pendingModifierItem = null;
+let placedOrder = null;     // open order of currentTable (null = no open tab)
+let lastSeen    = {};       // customer: table_no -> {id, token} of the tab they last saw
+let statusRows  = [];       // staff: last /tables/status
+let staffTimer = null, custTimer = null, billPollTimer = null;
 const _cache = {};
 
 // Bill/Pay modal state
 let billTable = null;
-let billOrder = null;        // last-fetched open order for billTable
-let billPaymentMethod = null;
-let discountPollTimer = null;
-let lastPaidOrderId = null;  // used to attach the post-payment review to an order
+let billOrder = null;
+let billMethod = "cash";
+let lastPaidOrderId = null;
 
 /* ══════════════════════════════════════════════════
    UTILS
 ══════════════════════════════════════════════════ */
-const fmt = v => "₹" + Number(v).toFixed(2);
+const $ = id => document.getElementById(id);
+const fmt = v => (v < 0 ? "-" : "") + "₹" + Math.abs(Number(v)).toFixed(2);
+const fmtDay = s => new Date(s + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "2-digit", month: "short", year: "numeric" });
 const fmtDate = s => new Date(s).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+const fmtTime = s => new Date(s).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
+const ago = s => {
+  const m = Math.max(0, Math.floor((Date.now() - new Date(s)) / 60000));
+  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.floor(m / 60)}h ${m % 60}m ago`;
+};
+// "Today" is the café's calendar day, not the browser's or UTC's — the server groups by the same zone.
+const cafeToday = () => new Date().toLocaleDateString("en-CA", { timeZone: CFG.tz });
+const PAYMENT_LABELS = { cash: "Cash", card: "Card", upi: "UPI", online: "Online", split: "Split" };
+const isTA = t => /^TA-/i.test(t || "");
+const tableLabel = no => /^T\d+$/i.test(no) ? "Table " + no.slice(1) : no;
+const enc = encodeURIComponent;
+const isRole = (...r) => !!me && r.includes(me.role);
+const errMsg = (res, fallback) => (res.data && (res.data.message || res.data.error)) || fallback;
+const isCounted = it => !it.voided && it.ticket_status !== "pending" && it.ticket_status !== "rejected";
 
 // Every piece of text that could ever originate from someone other than the
-// authenticated owner (review comments, in principle anything free-typed)
-// MUST go through this before landing in an innerHTML template string.
-// Reviews are the sharpest example: POST /api/reviews is public and
-// unauthenticated, and comments render in the owner's Reviews panel — an
-// unescaped comment there runs as script in the owner's browser, right next
-// to the owner's own auth token in localStorage. Applied broadly (menu text,
-// server names too) as defense in depth even where the value happens to be
-// owner-authored today.
+// authenticated owner (review comments, customer names, in principle anything
+// free-typed) MUST go through this before landing in an innerHTML template string.
 function esc(str) {
   const div = document.createElement("div");
   div.textContent = str == null ? "" : String(str);
@@ -1742,55 +1945,17 @@ function esc(str) {
 }
 
 // For interpolating into a quoted HTML attribute (value="...", title="...").
-// esc() alone doesn't escape stray quote characters — safe as element text,
-// not safe as attribute content, since a bare " would let the string break
-// out of the attribute early.
 function escAttr(str) {
   return esc(str).replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
-async function api(path, opts = {}) {
-  const headers = { "Content-Type": "application/json" };
-  const token = ownerToken || staffToken;
-  if (token) headers["Authorization"] = `Bearer ${token}`;
-  let r, data = null;
-  try {
-    r = await fetch(API + path, { headers, ...opts });
-    data = await r.json().catch(() => null);
-  } catch (e) {
-    toast("error", "Can't reach the server — check your connection");
-    return { ok: false, status: 0, data: null };
-  }
-  const isAuthEndpoint = path.startsWith("/owner/login") || path.startsWith("/staff/login");
-  if (r.status === 401 && !isAuthEndpoint) {
-    if (portalMode === "owner") {
-      ownerToken = null;
-      localStorage.removeItem("bcOwnerToken");
-      toast("error", "Session expired — please log in again");
-      showOwnerLogin();
-    } else if (portalMode === "kitchen") {
-      staffToken = null;
-      localStorage.removeItem("bcStaffToken");
-      toast("error", "Session expired — please log in again");
-      showOwnerLogin();
-    }
-  }
-  return { ok: r.ok, status: r.status, data };
-}
-
-async function loadPublicConfig() {
-  const res = await api("/config");
-  if (res.ok) {
-    RAZORPAY_KEY_ID = res.data.razorpay_key_id;
-    RAZORPAY_CONFIGURED = res.data.razorpay_configured;
-  }
-}
+const brandHtml = name => esc(name).replace(" &amp; ", ' <span>&amp;</span> ');
 
 function toast(type, msg) {
   const el = document.createElement("div");
   el.className = `toast ${type}`;
   el.textContent = msg;
-  document.getElementById("toasts").appendChild(el);
+  $("toasts").appendChild(el);
   setTimeout(() => el.remove(), 3500);
 }
 
@@ -1811,197 +1976,497 @@ function cartKey(itemId, modifiers) {
   return `${itemId}::${sig}`;
 }
 
+function setBadge(id, n) {
+  const el = $(id);
+  if (!el) return;
+  el.textContent = n;
+  el.style.display = n ? "" : "none";
+}
+
 /* ══════════════════════════════════════════════════
-   PORTAL / AUTH
+   NETWORK (api wrapper, offline banner)
 ══════════════════════════════════════════════════ */
-let pendingLoginRole = "owner"; // which portal the login screen is currently authenticating into
+let offline = false;
+function setOffline(v) {
+  if (v === offline) return;
+  offline = v;
+  $("offlineBanner").style.display = v ? "" : "none";
+  document.documentElement.style.setProperty("--banner-h", v ? "34px" : "0px");
+  document.body.classList.toggle("offline", v);
+}
+window.addEventListener("offline", () => setOffline(true));
+window.addEventListener("online", () => setOffline(false));
+
+// opts.quiet: no error toasts (background polls). opts.noLogout: a 401 is handled by the caller.
+// The staff token is attached ONLY in staff mode, so a signed-in device that is handed to a customer
+// never sends staff rights from the customer screens.
+async function api(path, opts = {}) {
+  const { quiet, noLogout, ...init } = opts;
+  if (init.method && init.method !== "GET" && navigator.onLine === false) {
+    if (!quiet) toast("error", "You're offline — try again when the connection is back");
+    return { ok: false, status: 0, data: null };
+  }
+  const headers = { "Content-Type": "application/json" };
+  if (portalMode === "staff" && token) headers["Authorization"] = `Bearer ${token}`;
+  let r, data = null;
+  try {
+    r = await fetch(API + path, { ...init, headers });
+    data = await r.json().catch(() => null);
+    setOffline(false);
+  } catch (e) {
+    setOffline(true);
+    if (!quiet) toast("error", "Can't reach the server — check your connection");
+    return { ok: false, status: 0, data: null };
+  }
+  if (r.status === 401 && path !== "/login" && portalMode === "staff" && !noLogout) {
+    sessionEnded("Your session ended — please log in again");
+  } else if (r.status === 403 && !quiet) {
+    toast("error", "Your role can't do that");
+  }
+  return { ok: r.ok, status: r.status, data };
+}
+
+async function loadPublicConfig() {
+  const res = await api("/config", { quiet: true });
+  if (res.ok) CFG = { ...CFG, ...res.data };
+  applyBranding();
+}
+
+function applyBranding() {
+  document.title = `${CFG.cafe_name} — POS`;
+  $("landingLogo").innerHTML = brandHtml(CFG.cafe_name);
+  $("topLogo").innerHTML = brandHtml(CFG.cafe_name);
+}
+
+function loadRazorpay() {
+  if (window.Razorpay) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = "https://checkout.razorpay.com/v1/checkout.js";
+    s.onload = resolve;
+    s.onerror = () => reject(new Error("razorpay"));
+    document.head.appendChild(s);
+  });
+}
+
+/* ══════════════════════════════════════════════════
+   DIALOG  (reason prompts, small forms, confirmations)
+   fields: [{name,label,type,value,options,min,step,maxlength,minlength,required,hint,placeholder}]
+   submit(values) may be async; return a string to show it as an error and keep the dialog open.
+   Resolves with the values object, or null when cancelled.
+══════════════════════════════════════════════════ */
+function dialog(o) {
+  return new Promise(resolve => {
+    const fields = o.fields || [];
+    const control = f => {
+      const id = `dlg_${f.name}`;
+      const len = f.maxlength ? ` maxlength="${f.maxlength}"` : "";
+      if (f.type === "select") {
+        return `<select id="${id}" name="${f.name}">${f.options.map(([v, l]) =>
+          `<option value="${escAttr(v)}" ${String(f.value) === String(v) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+      }
+      if (f.type === "checkbox") return `<label><input type="checkbox" id="${id}" name="${f.name}" ${f.value ? "checked" : ""}/> ${esc(f.label)}</label>`;
+      return `<input id="${id}" name="${f.name}" type="${f.type || "text"}" value="${escAttr(f.value ?? "")}"${len}
+        ${f.placeholder ? `placeholder="${escAttr(f.placeholder)}"` : ""} ${f.min != null ? `min="${f.min}"` : ""} ${f.step ? `step="${f.step}"` : ""}
+        autocomplete="${f.type === "password" ? "new-password" : "off"}" />`;
+    };
+    $("dialogCard").innerHTML = `
+      <div class="receipt-header"><div class="receipt-cafe">${esc(o.title)}</div></div>
+      <form class="receipt-body" novalidate>
+        ${o.body ? `<div class="dlg-body">${o.body}</div>` : ""}
+        ${fields.map(f => `<div class="dlg-field ${f.type === "checkbox" ? "dlg-check" : ""}">
+          ${f.type === "checkbox" ? "" : `<label for="dlg_${f.name}">${esc(f.label)}</label>`}${control(f)}
+          ${f.hint ? `<div class="hint">${esc(f.hint)}</div>` : ""}</div>`).join("")}
+        <div class="dlg-err" role="alert"></div>
+        <div class="receipt-actions" style="padding:14px 0 0;">
+          ${o.cancel === null ? "" : `<button type="button" class="btn btn-outline" style="flex:1" data-dlg="cancel">${esc(o.cancel || "Cancel")}</button>`}
+          <button type="submit" class="btn ${o.danger ? "btn-danger" : "btn-primary"}" style="flex:1">${esc(o.ok || "OK")}</button>
+        </div>
+      </form>`;
+    const modal = $("dialogModal");
+    const form = $("dialogCard").querySelector("form");
+    const errEl = form.querySelector(".dlg-err");
+    const okBtn = form.querySelector("[type=submit]");
+    const done = v => { modal.classList.remove("open"); document.removeEventListener("keydown", onKey, true); resolve(v); };
+    const onKey = e => { if (e.key === "Escape") { e.stopPropagation(); done(null); } };
+    const fail = msg => { errEl.textContent = msg; errEl.classList.add("show"); };
+    document.addEventListener("keydown", onKey, true);
+    modal.onclick = e => { if (e.target === modal) done(null); };
+    const cancelBtn = form.querySelector("[data-dlg=cancel]");
+    if (cancelBtn) cancelBtn.onclick = () => done(null);
+
+    form.onsubmit = async e => {
+      e.preventDefault();
+      errEl.classList.remove("show");
+      const vals = {};
+      for (const f of fields) {
+        const el = form.elements[f.name];
+        let v = f.type === "checkbox" ? el.checked : (f.type === "password" ? el.value : el.value.trim());
+        if (f.type === "number") v = v === "" ? null : parseFloat(v);
+        if (f.required && (v === "" || v === null || Number.isNaN(v))) return fail(`${f.label} is required.`);
+        if (f.minlength && typeof v === "string" && v.length < f.minlength) return fail(`${f.label} needs at least ${f.minlength} characters.`);
+        if (f.type === "number" && v !== null && f.min != null && v < f.min) return fail(`${f.label} must be at least ${f.min}.`);
+        vals[f.name] = v;
+      }
+      const bad = o.validate && o.validate(vals);
+      if (bad) return fail(bad);
+      if (o.submit) {
+        okBtn.disabled = true;
+        const msg = await o.submit(vals);
+        okBtn.disabled = false;
+        if (msg) return fail(msg);
+      }
+      done(vals);
+    };
+    modal.classList.add("open");
+    const first = form.querySelector("input:not([type=checkbox]), select");
+    // delayed so the open transition has made the field focusable; never steal focus from a field already in use
+    setTimeout(() => { if (!form.contains(document.activeElement)) (first || okBtn).focus(); }, 30);
+  });
+}
+
+const confirmDlg = (title, message, ok, danger = true) =>
+  dialog({ title, body: `<p>${esc(message)}</p>`, ok, danger }).then(Boolean);
+
+const reasonField = { name: "reason", label: "Reason", required: true, minlength: 3, maxlength: 200, placeholder: "e.g. wrong item, customer left" };
+
+/* ══════════════════════════════════════════════════
+   SCREENS / LOGIN / PORTALS
+══════════════════════════════════════════════════ */
+function showScreen(which) {
+  $("landingScreen").style.display = which === "landing" ? "flex" : "none";
+  $("loginScreen").style.display = which === "login" ? "flex" : "none";
+  $("appRoot").style.display = which === "app" ? "grid" : "none";
+}
 
 function showLanding() {
   portalMode = null;
-  stopDiscountPoll();
-  stopKitchenPoll();
-  stopOwnerLivePoll();
-  document.getElementById("landingScreen").style.display = "flex";
-  document.getElementById("ownerLoginScreen").style.display = "none";
-  document.getElementById("appRoot").style.display = "none";
-  const errEl = document.getElementById("loginError");
-  errEl.classList.remove("show");
-  document.getElementById("ownerPasswordInput").value = "";
+  stopTimers();
+  showScreen("landing");
   history.replaceState(null, "", location.pathname + location.search);
 }
 
-function showOwnerLogin(role = "owner") {
-  pendingLoginRole = role;
-  document.getElementById("loginCardTitle").textContent = role === "owner" ? "Owner Login" : "Kitchen Login";
-  document.getElementById("loginCardSub").textContent = role === "owner"
-    ? "Enter the owner password to continue."
-    : "Enter the kitchen/staff password to continue.";
-  document.getElementById("landingScreen").style.display = "none";
-  document.getElementById("ownerLoginScreen").style.display = "flex";
-  document.getElementById("appRoot").style.display = "none";
-  setTimeout(() => {
-    const el = document.getElementById("ownerPasswordInput");
-    if (el) el.focus();
-  }, 50);
+function showLogin(msg) {
+  portalMode = null;
+  stopTimers();
+  showScreen("login");
+  const errEl = $("loginError");
+  errEl.textContent = msg || "";
+  errEl.classList.toggle("show", !!msg);
+  $("loginPass").value = "";
+  setTimeout(() => $("loginUser").focus(), 50);
 }
 
-function applyPortalChrome() {
-  const isOwner = portalMode === "owner";
-  const isKitchen = portalMode === "kitchen";
-  document.getElementById("ownerChip").style.display = (isOwner || isKitchen) ? "" : "none";
-  document.getElementById("ownerChip").textContent = isOwner ? "OWNER" : (isKitchen ? "KITCHEN" : "");
-  document.getElementById("logoutBtn").style.display = (isOwner || isKitchen) ? "" : "none";
-  ["menuTabBtn", "reportsTabBtn", "historyTabBtn", "requestsTabBtn"].forEach(id => {
-    document.getElementById(id).style.display = isOwner ? "" : "none";
-  });
-  const kitchenTabBtn = document.getElementById("kitchenTabBtn");
-  if (kitchenTabBtn) kitchenTabBtn.style.display = (isOwner || isKitchen) ? "" : "none";
-  document.getElementById("ownerDiscountRow").style.display = isOwner ? "" : "none";
-  document.getElementById("totalsBox").style.display = isOwner ? "" : "none";
-  document.getElementById("tableStrip").style.display = isOwner ? "flex" : "none";
-  document.getElementById("posViewBtn").style.display = isKitchen ? "none" : "";
-  if (isOwner) {
-    refreshTableStrip();
-    refreshRequestsBadge();
-    startOwnerLivePoll();
+function clearSession() {
+  token = null; me = null;
+  localStorage.removeItem("bcToken");
+  localStorage.removeItem("bcUser");
+}
+
+function sessionEnded(msg) {
+  if (!token) return;               // several in-flight calls can all 401 at once
+  clearSession();
+  showLogin(msg);
+}
+
+function logout() {
+  clearSession();
+  showLanding();
+}
+
+async function attemptLogin() {
+  const username = $("loginUser").value.trim().toLowerCase();
+  const password = $("loginPass").value;
+  const errEl = $("loginError");
+  errEl.classList.remove("show");
+  if (!username || !password) return;
+  const btn = $("loginBtn");
+  btn.disabled = true;
+  const res = await api("/login", { method: "POST", body: JSON.stringify({ username, password }) });
+  btn.disabled = false;
+  if (!res.ok) {
+    errEl.textContent = res.status === 0 ? "Can't reach the server — check your connection." : errMsg(res, "Login failed. Please try again.");
+    errEl.classList.add("show");
+    $("loginPass").value = "";
+    $("loginPass").focus();
+    return;
   }
+  token = res.data.token;
+  me = res.data.user;
+  localStorage.setItem("bcToken", token);
+  localStorage.setItem("bcUser", JSON.stringify(me));
+  unlockAudio();                    // the click that logged in is the user gesture browsers require for sound
+  await enterStaff();
 }
 
-function enterCustomerPortal(lockedTable) {
+async function resumeStaff() {
+  portalMode = "staff";
+  const res = await api("/me", { quiet: true, noLogout: true });
+  if (res.ok) {
+    me = res.data.user;
+    localStorage.setItem("bcUser", JSON.stringify(me));
+    await enterStaff();
+    return true;
+  }
+  portalMode = null;
+  if (res.status === 401) clearSession();
+  return false;
+}
+
+function buildTabs() {
+  const views = ROLE_VIEWS[me.role] || [];
+  const tabs = $("topbarTabs");
+  tabs.className = "topbar-tabs" + (views.length > 6 ? " two-row" : "");
+  tabs.innerHTML = views.map(v => `<button class="tab-btn" data-view="${v}">${VIEWS[v][0]}  ${VIEWS[v][1]}${
+    v === "kitchen" ? `<span class="tab-badge" id="kitchenBadge" style="display:none;">0</span>` :
+    v === "requests" ? `<span class="tab-badge" id="requestsBadge" style="display:none;">0</span>` : ""}</button>`).join("");
+}
+
+function applyChrome() {
+  const staff = portalMode === "staff", cust = portalMode === "customer";
+  $("userChip").style.display = staff ? "" : "none";
+  if (staff) $("userChip").textContent = `${me.display_name || me.username} · ${me.role}`;
+  ["pwBtn", "logoutBtn", "soundBtn"].forEach(id => { $(id).style.display = staff ? "" : "none"; });
+  $("exitPortalBtn").style.display = cust ? "" : "none";
+  $("topbarTabs").style.display = staff ? "" : "none";
+  $("tableStrip").style.display = staff && me.role !== "kitchen" ? "flex" : "none";
+  $("payBillBtn").textContent = staff ? "🧾 Bill & payment" : "🧾 View bill";
+  document.body.dataset.role = staff ? me.role : "customer";
+  applyTableLockUI();
+  updateSoundBtn();
+}
+
+async function enterStaff() {
+  portalMode = "staff";
+  currentTable = null;
+  showScreen("app");
+  location.hash = "staff";
+  buildTabs();
+  applyChrome();
+  await Promise.all([loadPublicConfig(), loadTables(), loadMenu()]);
+  if (isRole("owner")) checkSetupBanner();
+  switchView(me.role === "kitchen" ? "kitchen" : "pos");
+  startTimers();
+}
+
+async function enterCustomerPortal(lockedTable) {
   portalMode = "customer";
-  document.getElementById("landingScreen").style.display = "none";
-  document.getElementById("ownerLoginScreen").style.display = "none";
-  document.getElementById("appRoot").style.display = "grid";
+  me = null;
   tableLocked = false;
-  if (lockedTable && TABLE_NUMBERS.includes(lockedTable)) {
+  showScreen("app");
+  await Promise.all([loadTables(), loadMenu()]);
+  if (isTA(currentTable)) currentTable = null;
+  if (lockedTable && tablesList.some(t => t.table_no === lockedTable)) {
     currentTable = lockedTable;
     tableLocked = true;
   }
-  document.getElementById("tableInput").value = currentTable;
-  applyTableLockUI();
-  applyPortalChrome();
+  if (!currentTable && tablesList.length) currentTable = tablesList[0].table_no;
+  populateTableSelect();
+  applyChrome();
   location.hash = tableLocked ? `customer/${currentTable}` : "customer";
   switchView("pos");
+  renderCart();
+  refreshPlaced(true);
+  startTimers();
 }
 
-function enterOwnerPortal() {
-  portalMode = "owner";
-  document.getElementById("landingScreen").style.display = "none";
-  document.getElementById("ownerLoginScreen").style.display = "none";
-  document.getElementById("appRoot").style.display = "grid";
-  applyPortalChrome();
-  location.hash = "owner";
-  switchView("pos");
-}
-
-function enterKitchenPortal() {
-  portalMode = "kitchen";
-  document.getElementById("landingScreen").style.display = "none";
-  document.getElementById("ownerLoginScreen").style.display = "none";
-  document.getElementById("appRoot").style.display = "grid";
-  applyPortalChrome();
-  location.hash = "kitchen";
-  switchView("kitchen");
-}
-
-async function attemptOwnerLogin() {
-  const pwInput = document.getElementById("ownerPasswordInput");
-  const pw = pwInput.value;
-  const errEl = document.getElementById("loginError");
-  errEl.classList.remove("show");
-  if (!pw) return;
-  const btn = document.getElementById("ownerLoginBtn");
-  btn.disabled = true;
-  const endpoint = pendingLoginRole === "owner" ? "/owner/login" : "/staff/login";
-  const res = await api(endpoint, { method: "POST", body: JSON.stringify({ password: pw }) });
-  btn.disabled = false;
-  if (!res.ok) {
-    errEl.textContent = (res.data && res.data.message) || "Login failed. Please try again.";
-    errEl.classList.add("show");
-    pwInput.value = "";
-    pwInput.focus();
-    return;
+async function checkSetupBanner() {
+  const res = await api("/settings", { quiet: true });
+  if (res.ok && (!res.data.gstin || !res.data.fssai)) {
+    toast("error", "Add your GSTIN and FSSAI number in Settings so bills are legally complete");
   }
-  if (pendingLoginRole === "owner") {
-    ownerToken = res.data.token;
-    localStorage.setItem("bcOwnerToken", ownerToken);
-    toast("success", "Logged in as owner");
-    enterOwnerPortal();
-  } else {
-    staffToken = res.data.token;
-    localStorage.setItem("bcStaffToken", staffToken);
-    toast("success", "Logged in to Kitchen");
-    enterKitchenPortal();
-  }
+}
+
+async function changePasswordDialog() {
+  await dialog({
+    title: "Change password",
+    fields: [
+      { name: "current_password", label: "Current password", type: "password", required: true },
+      { name: "new_password", label: "New password", type: "password", required: true, minlength: 8, hint: "At least 8 characters" },
+      { name: "confirm", label: "New password again", type: "password", required: true },
+    ],
+    ok: "Change password",
+    validate: v => v.new_password !== v.confirm ? "The two new passwords don't match." : "",
+    submit: async v => {
+      const res = await api("/me/password", { method: "PUT", body: JSON.stringify({ current_password: v.current_password, new_password: v.new_password }) });
+      if (!res.ok) return errMsg(res, "Couldn't change the password");
+      token = res.data.token;
+      localStorage.setItem("bcToken", token);
+      toast("success", "Password changed");
+    },
+  });
 }
 
 /* ══════════════════════════════════════════════════
    TABLES / SERVERS
 ══════════════════════════════════════════════════ */
 async function loadTables() {
-  const res = await api("/tables");
+  const res = await api("/tables", { quiet: true });
   if (!res.ok) return;
+  tablesList = res.data;
   serverMap = {};
-  res.data.forEach(t => { serverMap[t.table_no] = t.server_name; });
+  tablesList.forEach(t => { serverMap[t.table_no] = t.server_name; });
+  const known = t => tablesList.some(x => x.table_no === t);
+  if (!currentTable || (!isTA(currentTable) && !known(currentTable))) currentTable = tablesList.length ? tablesList[0].table_no : null;
+  populateTableSelect();
   updateServerBadge();
 }
 
 function updateServerBadge() {
-  const badge = document.getElementById("serverBadge");
+  const badge = $("serverBadge");
   const name = serverMap[currentTable];
   if (!name) { badge.style.display = "none"; return; }
-  document.getElementById("serverBadgeName").textContent = name;
+  $("serverBadgeName").textContent = name;
   badge.style.display = "";
 }
 
 function populateTableSelect() {
-  const sel = document.getElementById("tableInput");
-  sel.innerHTML = TABLE_NUMBERS.map(t => `<option value="${t}">Table ${t.slice(1)}</option>`).join("");
-  sel.value = currentTable;
+  const sel = $("tableInput");
+  sel.innerHTML = tablesList.map(t => `<option value="${escAttr(t.table_no)}">${esc(tableLabel(t.table_no))}</option>`).join("");
+  if (currentTable) sel.value = currentTable;
   applyTableLockUI();
 }
 
+// Staff pick tables from the strip; only customers get the dropdown (or a fixed badge from a QR link).
 function applyTableLockUI() {
-  const sel = document.getElementById("tableInput");
-  const label = document.getElementById("tableInputLabel");
-  const badge = document.getElementById("tableLockedBadge");
-  if (tableLocked && portalMode === "customer") {
-    sel.style.display = "none";
-    label.style.display = "none";
-    badge.style.display = "";
-    badge.textContent = `📍 Table ${currentTable.slice(1)}`;
-  } else {
-    sel.style.display = "";
-    label.style.display = "";
-    badge.style.display = "none";
-  }
+  const cust = portalMode === "customer";
+  const locked = tableLocked && cust;
+  $("tableInput").style.display = cust && !locked ? "" : "none";
+  $("tableInputLabel").style.display = cust && !locked ? "" : "none";
+  const badge = $("tableLockedBadge");
+  badge.style.display = locked ? "" : "none";
+  if (locked) badge.textContent = `📍 ${tableLabel(currentTable)}`;
 }
 
 function switchTable(tableNo) {
   if (tableLocked && portalMode === "customer") return; // QR-linked session can't hop tables
   currentTable = tableNo;
-  document.getElementById("tableInput").value = tableNo;
+  if (!isTA(tableNo)) $("tableInput").value = tableNo;
+  placedOrder = null;
   updateServerBadge();
   renderCart();
+  renderPlaced();
+  if (portalMode === "staff") renderStrip();
+  refreshPlaced(true);
 }
 
 async function refreshTableStrip() {
-  const strip = document.getElementById("tableStrip");
-  if (portalMode !== "owner") return;
-  const res = await api("/tables/status");
+  if (portalMode !== "staff" || me.role === "kitchen") return;
+  const res = await api("/tables/status", { quiet: true });
   if (!res.ok) return;
-  strip.innerHTML = res.data.map(t => `
-    <div class="table-chip ${t.has_open_tab ? "occupied" : ""}" onclick="switchTable('${t.table_no}')">
-      <span class="tc-no">${t.table_no}</span>
-      <span class="tc-amt">${t.has_open_tab ? fmt(t.total) : esc(t.server_name)}</span>
-      ${t.has_open_tab && t.kitchen_status && t.kitchen_status !== "new" ? `<span class="tc-kstatus tc-kstatus-${t.kitchen_status}">${t.kitchen_status}</span>` : ""}
-    </div>
-  `).join("");
+  statusRows = res.data;
+  renderStrip();
+}
+
+function renderStrip() {
+  const chip = t => {
+    const ta = t.order_type === "takeaway";
+    const label = ta ? `Token ${t.token_no}` : t.table_no;
+    const sub = t.has_open_tab ? fmt(t.total) : (ta ? "" : t.server_name);
+    return `<div class="table-chip ${t.has_open_tab ? "occupied" : ""} ${ta ? "takeaway" : ""} ${t.table_no === currentTable ? "active" : ""} ${t.bill_requested ? "bill-req" : ""}"
+         data-act="table" data-table="${escAttr(t.table_no)}">
+      <span class="tc-no">${esc(label)}</span>
+      <span class="tc-amt">${esc(ta && t.customer ? t.customer : sub)}</span>
+      ${t.pending_approval ? `<span class="tc-badge">${t.pending_approval} new</span>` : ""}
+      ${t.bill_requested ? `<span class="tc-bill">🧾 bill asked</span>` : ""}
+      ${t.has_open_tab && t.kitchen_status && t.kitchen_status !== "new" ? `<span class="tc-kstatus tc-kstatus-${escAttr(t.kitchen_status)}">${esc(t.kitchen_status)}</span>` : ""}
+    </div>`;
+  };
+  $("tableStrip").innerHTML = statusRows.map(chip).join("")
+    + `<div class="table-chip add" data-act="takeaway"><span class="tc-no">＋ Takeaway</span></div>`;
+}
+
+async function newTakeaway() {
+  const v = await dialog({
+    title: "New takeaway", ok: "Create",
+    fields: [{ name: "customer", label: "Customer name (optional)", maxlength: 60 }],
+    submit: async v => {
+      const res = await api("/takeaway", { method: "POST", body: JSON.stringify({ customer: v.customer || undefined }) });
+      if (!res.ok) return errMsg(res, "Couldn't start the takeaway");
+      v.order = res.data;
+    },
+  });
+  if (!v) return;
+  await refreshTableStrip();
+  switchTable(v.order.table_no);
 }
 
 /* ══════════════════════════════════════════════════
-   MENU
+   SOUND  (WebAudio beep — no asset file; browsers need one tap before audio may play)
 ══════════════════════════════════════════════════ */
+let audioCtx = null;
+let muted = localStorage.getItem("bcMute") === "1";
+
+function unlockAudio() {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    audioCtx.resume();
+  } catch (e) { /* no audio support: the button just stays on "Enable sound" */ }
+  updateSoundBtn();
+}
+
+function soundReady() { return !!audioCtx && audioCtx.state === "running"; }
+
+function updateSoundBtn() {
+  const b = $("soundBtn");
+  b.textContent = muted ? "🔕 Muted" : soundReady() ? "🔔 Sound on" : "🔈 Enable sound";
+  b.classList.toggle("sound-on", !muted && soundReady());
+}
+
+function toggleSound() {
+  if (!soundReady()) { unlockAudio(); if (muted) { muted = false; localStorage.removeItem("bcMute"); } }
+  else { muted = !muted; muted ? localStorage.setItem("bcMute", "1") : localStorage.removeItem("bcMute"); }
+  updateSoundBtn();
+  if (!muted) beep();
+}
+
+function beep() {
+  if (muted || !soundReady()) return;
+  const t0 = audioCtx.currentTime;
+  [880, 1175].forEach((freq, i) => {
+    const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+    osc.frequency.value = freq;
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    gain.gain.setValueAtTime(0.0001, t0 + i * 0.18);
+    gain.gain.exponentialRampToValueAtTime(0.25, t0 + i * 0.18 + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + i * 0.18 + 0.16);
+    osc.start(t0 + i * 0.18); osc.stop(t0 + i * 0.18 + 0.17);
+  });
+}
+document.addEventListener("pointerdown", () => { if (!audioCtx) unlockAudio(); }, { once: true });
+
+/* ══════════════════════════════════════════════════
+   POLLING  (one tick for staff, a slower one for customers; both skip hidden tabs)
+══════════════════════════════════════════════════ */
+function startTimers() {
+  stopTimers();
+  if (portalMode === "staff") { staffTimer = setInterval(staffTick, POLL_MS); staffTick(); }
+  else if (portalMode === "customer") custTimer = setInterval(custTick, CUSTOMER_POLL_MS);
+}
+
+function stopTimers() {
+  clearInterval(staffTimer); clearInterval(custTimer); stopBillPoll();
+  staffTimer = custTimer = null;
+}
+
+async function staffTick() {
+  if (portalMode !== "staff" || document.hidden) return;
+  const jobs = [pollKitchen()];
+  if (me.role !== "kitchen") {
+    jobs.push(pollRequests());
+    if (activeView === "pos") jobs.push(refreshTableStrip(), refreshPlaced(true));
+  }
+  await Promise.all(jobs);
+}
+
+function custTick() {
+  if (portalMode === "customer" && !document.hidden) refreshPlaced(true);
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  if (portalMode === "staff") staffTick(); else if (portalMode === "customer") custTick();
+});
 async function loadMenu() {
   const res = await api("/menu");
   if (!res.ok) return;
@@ -2037,7 +2502,7 @@ function renderMenu() {
   }
 
   if (!cats.length) {
-    el.innerHTML = `<div class="loader" style="opacity:.5">No items found</div>`;
+    el.innerHTML = menuData.length ? `<div class="loader" style="opacity:.5">No items found</div>` : emptyMenuHtml();
     return;
   }
 
@@ -2101,7 +2566,6 @@ function removeFromCart(key) {
 
 function clearCart() {
   carts[currentTable] = {};
-  document.getElementById("discountInput").value = "";
   renderCart();
 }
 
@@ -2152,21 +2616,7 @@ function renderCart() {
     }).join("");
   }
 
-  // Totals box only matters for the owner (customer never sees a running
-  // total while ordering — only at Pay Bill time).
-  if (portalMode === "owner") {
-    const discount = parseFloat(document.getElementById("discountInput").value) || 0;
-    const tax = total * 0.05;
-    const grand = Math.max(0, total + tax - discount);
-    document.getElementById("totalsBox").innerHTML = `
-      <div class="totals-row"><span>This round's subtotal</span><span>${fmt(total)}</span></div>
-      <div class="totals-row"><span>GST (5%)</span><span>${fmt(tax)}</span></div>
-      ${discount ? `<div class="totals-row"><span>Discount</span><span>− ${fmt(discount)}</span></div>` : ""}
-      <div class="totals-row total"><span>Round total</span><span>${fmt(grand)}</span></div>
-    `;
-  }
-
-  document.getElementById("placeOrderBtn").disabled = entries.length === 0;
+  document.getElementById("placeOrderBtn").disabled = entries.length === 0 || !currentTable;
 }
 
 // Index-based wrappers so inline onclick attributes never need to embed a
@@ -2270,14 +2720,12 @@ function confirmCustomize() {
 }
 
 /* ══════════════════════════════════════════════════
-   PLACE ORDER — send the current round to the table's tab
-   (no payment, no total shown to the customer)
+   PLACE ORDER — send the current round to the table's tab.
+   Customer rounds wait for staff to confirm; staff rounds go straight to the kitchen.
 ══════════════════════════════════════════════════ */
 async function placeOrder() {
-  const cart = cartFor(currentTable);
-  const entries = Object.values(cart);
-  if (!entries.length) return;
-
+  const entries = Object.values(cartFor(currentTable));
+  if (!currentTable || !entries.length) return;
   const payload = {
     items: entries.map(e => ({
       item_id: e.item.id,
@@ -2285,285 +2733,494 @@ async function placeOrder() {
       modifiers: (e.modifiers || []).map(m => ({ group: m.group, option: m.option })),
     })),
   };
-  const btn = document.getElementById("placeOrderBtn");
-  btn.disabled = true;
-  const res = await api(`/tables/${currentTable}/items`, { method: "POST", body: JSON.stringify(payload) });
+  $("placeOrderBtn").disabled = true;
+  const res = await api(`/tables/${enc(currentTable)}/items`, { method: "POST", body: JSON.stringify(payload) });
   if (!res.ok) {
-    toast("error", (res.data && res.data.error) || "Couldn't send your order");
-    document.getElementById("placeOrderBtn").disabled = false;
+    toast("error", errMsg(res, "Couldn't send your order"));
+    renderCart();
     return;
   }
-  toast("success", `Order sent for ${currentTable}!`);
+  toast("success", res.data.ticket_status === "pending" ? "Sent — waiting for staff to confirm" : "Order sent to the kitchen");
   invalidateHistoryCache();
-  clearCart();
-  if (portalMode === "owner") refreshTableStrip();
+  carts[currentTable] = {};
+  placedOrder = res.data;
+  if (portalMode === "customer") lastSeen[currentTable] = { id: res.data.id, token: res.data.receipt_token };
+  renderCart();
+  renderPlaced();
+  if (portalMode === "staff") refreshTableStrip();
 }
 
 /* ══════════════════════════════════════════════════
-   BILL / PAY  (fetches the real server-side tab; this is the
-   only place the customer ever sees a total)
+   ON THE TAB  — what this table has already ordered, with a status per line
 ══════════════════════════════════════════════════ */
+function itemChip(it) {
+  if (it.voided) return ["voided", "Removed"];
+  switch (it.ticket_status) {
+    case "pending":   return ["pending", "Awaiting confirmation"];
+    case "rejected":  return ["rejected", "Declined"];
+    case "preparing": return ["preparing", "Preparing"];
+    case "ready":     return ["ready", "Ready"];
+    case "served":    return ["served", "Served"];
+    default:          return ["new", "Confirmed"];
+  }
+}
+
+async function refreshPlaced(quiet) {
+  if (!currentTable) { placedOrder = null; renderPlaced(); return; }
+  const table = currentTable;
+  const res = await api(`/tables/${enc(table)}/tab`, { quiet: !!quiet });
+  if (!res.ok || table !== currentTable) return;
+  placedOrder = res.data.order;
+  if (portalMode === "customer") {
+    if (placedOrder) lastSeen[table] = { id: placedOrder.id, token: placedOrder.receipt_token };
+    else if (lastSeen[table]) { const s = lastSeen[table]; delete lastSeen[table]; await tabGone(s); }
+  }
+  renderPlaced();
+}
+
+// The tab a customer was looking at has vanished: paid (show the receipt), voided by staff, or moved.
+async function tabGone(s) {
+  const res = await api(`/orders/${s.id}/receipt?token=${enc(s.token)}`, { quiet: true });
+  if (!res.ok) return;
+  const r = res.data.receipt;
+  closeBillModal();
+  if (r.status === "paid") {
+    receiptTokens[s.id] = s.token;
+    lastPaidOrderId = s.id;
+    billTable = currentTable;
+    openReceipt(r, true);
+  } else if (r.status === "cancelled") {
+    dialog({ title: "Bill cancelled", body: "<p>This bill was cancelled by staff.</p>", ok: "OK", cancel: null });
+  }
+}
+
+function renderPlaced() {
+  const box = $("placedBox"), o = placedOrder;
+  const staff = portalMode === "staff";
+  if (!o || (!o.items.length && !staff)) { box.style.display = "none"; box.innerHTML = ""; return; }
+  box.style.display = "";
+  const row = it => {
+    const [cls, label] = itemChip(it);
+    const mods = (it.modifiers || []).map(m => esc(m.option)).join(", ");
+    const struck = it.voided || it.ticket_status === "rejected";
+    return `<div class="pl-row ${struck ? "struck" : ""}">
+      <div><span class="pl-name">${esc(it.name)} × ${it.quantity}</span>${mods ? `<div class="oi-mods">${mods}</div>` : ""}
+        <span class="chip ${cls}">${label}</span>${it.void_reason ? `<span class="pl-reason">${esc(it.void_reason)}</span>` : ""}</div>
+      ${staff ? `<div class="pl-side">${isCounted(it) ? fmt(it.line_total) : ""}${struck ? "" :
+        `<button class="oi-remove" title="Void this item" aria-label="Void ${escAttr(it.name)}" data-act="voidItem" data-row="${it.id}">✕</button>`}</div>` : ""}
+    </div>`;
+  };
+  box.innerHTML = `
+    <div class="placed-head"><span>${staff ? "On the tab" : "Your order so far"}</span>
+      ${staff ? `<span>${fmt(o.total)}${o.paid_total > 0 ? ` · due ${fmt(o.balance_due)}` : ""}</span>` : ""}</div>
+    ${o.items.map(row).join("") || `<div class="placed-empty">Nothing ordered yet</div>`}
+    ${staff ? `<div class="placed-actions">
+      ${!isTA(o.table_no) ? `<button class="btn btn-ghost btn-sm" data-act="moveTable">Move table</button>` : ""}
+      ${isRole("owner", "cashier") ? `<button class="btn btn-ghost btn-sm" data-act="voidBill">Void bill</button>` : ""}
+    </div>` : ""}`;
+}
+
+async function voidItem(row) {
+  const o = placedOrder;
+  const it = o && o.items.find(i => i.id === row);
+  if (!it) return;
+  const v = await dialog({
+    title: "Remove this item?", body: `<p>${esc(it.name)} × ${it.quantity} will come off the bill.</p>`,
+    fields: [reasonField], ok: "Remove item", danger: true,
+    submit: async v => {
+      const res = await api(`/orders/${o.id}/items/${row}/void`, { method: "POST", body: JSON.stringify({ reason: v.reason }) });
+      if (!res.ok) return errMsg(res, "Couldn't remove the item");
+    },
+  });
+  if (v) { invalidateHistoryCache(); await refreshPlaced(true); refreshTableStrip(); }
+}
+
+// Shared with History (owner voiding a paid bill).
+async function voidOrder(id, label, paid) {
+  const v = await dialog({
+    title: `Void ${label}?`,
+    body: `<p>${paid ? "This bill is already paid. Voiding takes it out of the sales totals — refund the customer yourself."
+                     : "Everything on this tab is cancelled and nothing is charged."}</p>`,
+    fields: [reasonField], ok: "Void bill", danger: true,
+    submit: async v => {
+      const res = await api(`/orders/${id}/void`, { method: "POST", body: JSON.stringify({ reason: v.reason }) });
+      if (!res.ok) return errMsg(res, "Couldn't void the bill");
+    },
+  });
+  if (v) { invalidateHistoryCache(); toast("success", "Bill voided"); }
+  return !!v;
+}
+
+async function voidTabBill() {
+  const o = placedOrder;
+  if (!o || !(await voidOrder(o.id, isTA(o.table_no) ? "this takeaway" : tableLabel(o.table_no), false))) return;
+  if (isTA(o.table_no)) { currentTable = tablesList.length ? tablesList[0].table_no : null; updateServerBadge(); renderCart(); }
+  placedOrder = null;
+  renderPlaced();
+  refreshTableStrip();
+  refreshPlaced(true);
+}
+
+async function moveTable() {
+  const o = placedOrder;
+  if (!o) return;
+  const free = statusRows.filter(r => r.order_type !== "takeaway" && !r.has_open_tab && r.table_no !== o.table_no);
+  if (!free.length) { toast("error", "No free table to move to"); return; }
+  const v = await dialog({
+    title: "Move to another table", ok: "Move",
+    fields: [{ name: "to_table", label: "Move to", type: "select", options: free.map(r => [r.table_no, tableLabel(r.table_no)]) }],
+    submit: async v => {
+      const res = await api(`/orders/${o.id}/move`, { method: "POST", body: JSON.stringify({ to_table: v.to_table }) });
+      if (!res.ok) return errMsg(res, "Couldn't move the tab");
+    },
+  });
+  if (!v) return;
+  toast("success", `Moved to ${tableLabel(v.to_table)}`);
+  await refreshTableStrip();
+  switchTable(v.to_table);
+}
+
+/* ══════════════════════════════════════════════════
+   BILL / PAY  (the server's numbers only — nothing is totalled in the browser)
+══════════════════════════════════════════════════ */
+function billLabel() {
+  const o = billOrder;
+  if (isTA(billTable)) return `Takeaway${o && o.token_no ? ` · Token ${o.token_no}` : ""}${o && o.customer ? ` · ${o.customer}` : ""}`;
+  return `${tableLabel(billTable)}${serverMap[billTable] ? " · Server: " + serverMap[billTable] : ""}`;
+}
+
 async function openBillModal() {
+  if (!currentTable) return;
   billTable = currentTable;
-  billPaymentMethod = null;
-  const res = await api(`/tables/${billTable}/tab`);
-  if (!res.ok) { toast("error", "Couldn't load the bill"); return; }
+  billMethod = "cash";
+  const res = await api(`/tables/${enc(billTable)}/tab`);
+  if (!res.ok) { toast("error", errMsg(res, "Couldn't load the bill")); return; }
   billOrder = res.data.order;
   renderBillModal();
-  document.getElementById("billModal").classList.add("open");
-  if (portalMode === "customer") startDiscountPoll();
+  $("billModal").classList.add("open");
+  if (portalMode === "customer") startBillPoll();
 }
 
 function closeBillModal() {
-  document.getElementById("billModal").classList.remove("open");
-  stopDiscountPoll();
+  $("billModal").classList.remove("open");
+  stopBillPoll();
 }
 
 function renderBillModal() {
-  const card = document.getElementById("billModalCard");
-  if (!billOrder || !billOrder.items || !billOrder.items.length) {
-    card.innerHTML = `
-      <div class="receipt-header"><div class="receipt-cafe">Brew &amp; Co.</div></div>
-      <div class="receipt-body" style="text-align:center;color:var(--muted);padding:30px 10px;">
-        Nothing to pay yet for ${billTable} — place an order first.
-      </div>
-      <div class="receipt-actions"><button class="btn btn-outline" style="flex:1" onclick="closeBillModal()">Close</button></div>
-    `;
+  const card = $("billModalCard"), o = billOrder;
+  const staff = portalMode === "staff";
+  const canPay = staff && isRole("owner", "cashier");
+  const head = `<div class="receipt-header"><div class="receipt-cafe">${esc(CFG.cafe_name)}</div><div class="receipt-addr">${esc(billLabel())}</div></div>`;
+  const live = o ? o.items.filter(isCounted) : [];
+  const pending = o ? o.items.filter(i => !i.voided && i.ticket_status === "pending") : [];
+  if (!o || !live.length) {
+    card.innerHTML = head + `<div class="receipt-body" style="text-align:center;color:var(--muted);padding:30px 10px;">${
+      pending.length ? "Waiting for staff to confirm the order. The bill appears once it's accepted."
+                     : `Nothing to pay yet for ${esc(tableLabel(billTable))} — place an order first.`}</div>
+      <div class="receipt-actions"><button class="btn btn-outline" style="flex:1" data-act="closeBill">Close</button></div>`;
     return;
   }
+  const modLabel = it => (it.modifiers && it.modifiers.length) ? `<div class="ri-mods">${it.modifiers.map(m => esc(m.option)).join(", ")}</div>` : "";
+  const online = CFG.razorpay_configured;
+  const methods = [["cash", "💵", "Cash"], ["card", "💳", "Card"], ["upi", "📱", "UPI"]].concat(online ? [["online", "🌐", "Online"]] : []);
+  const settled = o.balance_due <= 0;
 
-  const isOwner = portalMode === "owner";
-  let methods = isOwner
-    ? [["cash","💵","Cash"],["card","💳","Card"],["upi","📱","UPI"],["online","🌐","Online"]]
-    : [["cash","💵","Cash"],["online","🌐","Online"]];
-  if (!RAZORPAY_CONFIGURED) methods = methods.filter(([val]) => val !== "online");
+  let actions;
+  if (canPay) {
+    actions = `
+      <div class="pay-methods" style="display:grid;margin-top:16px;grid-template-columns:repeat(${methods.length},1fr);">
+        ${methods.map(([v, icon, label]) => `<button class="pay-method-btn ${v === billMethod ? "active" : ""}" data-act="billMethod" data-method="${v}"><span class="pm-icon">${icon}</span>${label}</button>`).join("")}
+      </div>
+      <div class="pay-fields">
+        <div class="form-field" id="payAmtRow"><label>Amount (₹) — change it to split the bill</label><input id="payAmount" type="number" min="0.01" step="0.01" value="${Number(o.balance_due).toFixed(2)}" /></div>
+        <div class="form-field" id="payRefRow"><label>Reference (optional)</label><input id="payRef" maxlength="60" placeholder="card slip / UPI ref" /></div>
+        <div class="form-field" id="cashRow"><label>Cash given (₹)</label><input id="cashGiven" type="number" min="0" step="0.01" /><div class="change-due" id="changeDue"></div></div>
+        <div class="form-field full" id="onlineNote" style="display:none;"><div class="notice">Online pays the full balance of ${fmt(o.balance_due)} through Razorpay.</div></div>
+      </div>
+      <div class="bill-actions">
+        <button class="btn btn-primary needs-net" id="addPayBtn" data-act="addPayment" ${settled ? "disabled" : ""}>Add payment</button>
+      </div>`;
+  } else if (staff) {
+    actions = `<div class="notice">Payments are taken by the cashier or owner.</div>`;
+  } else {
+    actions = `<div class="bill-actions">
+      ${online ? `<button class="btn btn-primary needs-net" data-act="payOnline" ${pending.length || settled ? "disabled" : ""}>Pay online${settled ? "" : " · " + fmt(o.balance_due)}</button>` : ""}
+      <button class="btn btn-outline needs-net" data-act="requestBill" ${o.bill_requested_at ? "disabled" : ""}>${o.bill_requested_at ? "✓ Staff has been told" : "Request bill / call staff"}</button>
+    </div>`;
+  }
 
-  card.innerHTML = `
-    <div class="receipt-header">
-      <div class="receipt-cafe">Brew &amp; Co.</div>
-      <div class="receipt-addr">Table ${esc(billTable)}${serverMap[billTable] ? " · Server: " + esc(serverMap[billTable]) : ""}</div>
-    </div>
+  card.innerHTML = head + `
     <div class="bill-panel">
       <div class="receipt-items">
-        ${billOrder.items.map(it => `
-          <div class="ri-row">
-            <span>${esc(it.name)}${(it.modifiers && it.modifiers.length) ? `<div class="ri-mods">${it.modifiers.map(m => esc(m.option)).join(", ")}</div>` : ""} × ${it.quantity}</span>
-            <span>${fmt(it.line_total)}</span>
-          </div>`).join("")}
+        ${live.map(it => `<div class="ri-row"><span>${esc(it.name)} × ${it.quantity}${modLabel(it)}</span><span>${fmt(it.line_total)}</span></div>`).join("")}
       </div>
-      <div class="bill-row"><span>Subtotal</span><span>${fmt(billOrder.subtotal)}</span></div>
-      <div class="bill-row"><span>GST (5%)</span><span>${fmt(billOrder.tax)}</span></div>
-      ${billOrder.discount > 0 ? `<div class="bill-row discount"><span>Discount (${billOrder.discount_percent}%)</span><span>− ${fmt(billOrder.discount)}</span></div>` : ""}
-      <div class="bill-row grand"><span>Total</span><span>${fmt(billOrder.total)}</span></div>
-
+      ${pending.length ? `<div class="notice">${pending.length} item${pending.length > 1 ? "s are" : " is"} waiting for staff to confirm and ${pending.length > 1 ? "aren't" : "isn't"} on the bill yet.</div>` : ""}
+      <div class="bill-row"><span>Subtotal</span><span>${fmt(o.subtotal)}</span></div>
+      ${o.discount > 0 ? `<div class="bill-row discount"><span>Discount (${o.discount_percent}%)</span><span>− ${fmt(o.discount)}</span></div>
+        <div class="bill-row"><span>Taxable value</span><span>${fmt(o.taxable_value)}</span></div>` : ""}
+      <div class="bill-row"><span>GST (${CFG.tax_rate}%)</span><span>${fmt(o.tax)}</span></div>
+      <div class="bill-row grand"><span>Total</span><span>${fmt(o.total)}</span></div>
+      ${o.payments.map(p => `<div class="bill-row paid"><span>${esc(PAYMENT_LABELS[p.method] || p.method)} · ${fmtTime(p.created_at)}</span><span>− ${fmt(p.amount)}</span></div>`).join("")}
+      ${o.paid_total > 0 ? `<div class="bill-row grand due"><span>Balance due</span><span>${fmt(o.balance_due)}</span></div>` : ""}
       <div id="discountSection"></div>
-
-      <div class="pay-methods" style="display:grid;margin-top:16px;">
-        ${methods.map(([val,icon,label]) => `<button class="pay-method-btn" data-method="${val}" onclick="selectBillPaymentMethod('${val}')"><span class="pm-icon">${icon}</span>${label}</button>`).join("")}
-      </div>
-      ${isOwner ? `
+      ${actions}
+      ${canPay && isRole("owner") ? `
         <div class="discount-row" style="margin-top:14px;">
-          <label>Apply direct discount (%)</label>
+          <label>Direct discount (%)</label>
           <input class="tiny-input" id="ownerDirectPct" type="number" min="0" max="100" step="1" placeholder="0" />
-        </div>
-        <button class="link-btn" onclick="applyOwnerDirectDiscount()">Apply</button>
-      ` : ""}
+          <button class="link-btn" data-act="ownerDiscount">Apply</button>
+        </div>` : ""}
     </div>
     <div class="receipt-actions">
-      <button class="btn btn-outline" style="flex:1" onclick="closeBillModal()">Close</button>
-      <button class="btn btn-primary" style="flex:1" id="confirmPayBtn" disabled onclick="confirmPay()">Pay ${fmt(billOrder.total)}</button>
-    </div>
-  `;
+      <button class="btn btn-outline" style="flex:1" data-act="closeBill">Close</button>
+      ${staff ? `<button class="btn btn-ghost" style="flex:1" data-act="printBill">🖨 Print bill</button>` : ""}
+    </div>`;
+  if (canPay) setBillMethod(billMethod);
   renderDiscountSection();
 }
 
-function selectBillPaymentMethod(method) {
-  billPaymentMethod = method;
-  document.querySelectorAll(".pay-method-btn").forEach(b => b.classList.toggle("active", b.dataset.method === method));
-  document.getElementById("confirmPayBtn").disabled = false;
+function setBillMethod(m) {
+  billMethod = m;
+  document.querySelectorAll(".pay-method-btn").forEach(b => b.classList.toggle("active", b.dataset.method === m));
+  const show = (id, on) => { const el = $(id); if (el) el.style.display = on ? "" : "none"; };
+  show("payAmtRow", m !== "online");
+  show("payRefRow", m === "card" || m === "upi");
+  show("cashRow", m === "cash");
+  show("onlineNote", m === "online");
+  const btn = $("addPayBtn");
+  if (btn) btn.textContent = m === "online" ? "Pay online" : "Add payment";
+}
+
+// Display only: the server decides what was actually paid.
+function updateChangeDue() {
+  const given = Math.round(parseFloat($("cashGiven").value) * 100);
+  const due = Math.round(parseFloat($("payAmount").value) * 100);
+  const el = $("changeDue");
+  if (!(given >= 0) || !(due > 0)) { el.textContent = ""; return; }
+  el.textContent = given >= due ? `Change due: ${fmt((given - due) / 100)}` : `Short by ${fmt((due - given) / 100)}`;
+}
+
+async function addPayment() {
+  if (billMethod === "online") return payOnline();
+  const amount = parseFloat($("payAmount").value);
+  if (!(amount > 0)) { toast("error", "Enter the amount being paid"); return; }
+  const btn = $("addPayBtn");
+  btn.disabled = true;
+  const res = await api(`/tables/${enc(billTable)}/pay`, {
+    method: "POST",
+    body: JSON.stringify({ payment_method: billMethod, amount, payment_ref: $("payRef").value.trim() || undefined }),
+  });
+  if (btn.isConnected) btn.disabled = false;
+  if (!res.ok) { toast("error", errMsg(res, "Payment failed")); return; }
+  afterPayment(res.data, amount);
+}
+
+async function payOnline() {
+  if (!CFG.razorpay_configured) { toast("error", "Online payment isn't set up on this server yet"); return; }
+  try { await loadRazorpay(); }
+  catch (e) { toast("error", "Payment gateway didn't load — check your connection and try again"); return; }
+  // The server mints the Razorpay order for the CURRENT balance — Checkout can only charge exactly that.
+  const orderRes = await api(`/tables/${enc(billTable)}/create-payment-order`, { method: "POST" });
+  if (!orderRes.ok) { toast("error", errMsg(orderRes, "Couldn't start the payment")); return; }
+  const { razorpay_order_id, amount, key_id } = orderRes.data;
+  new Razorpay({
+    key: key_id, amount, currency: "INR", order_id: razorpay_order_id,
+    name: CFG.cafe_name, description: `${isTA(billTable) ? "Takeaway" : tableLabel(billTable)} bill`,
+    handler: r => settleOnline(r, amount / 100),
+    theme: { color: "#3b1f12" },
+    modal: { ondismiss: () => toast("error", "Payment cancelled") },
+  }).open();
+}
+
+async function settleOnline(r, paid) {
+  // The signed response goes straight to the server, which verifies the signature itself.
+  const res = await api(`/tables/${enc(billTable)}/pay`, {
+    method: "POST",
+    body: JSON.stringify({
+      payment_method: "online",
+      razorpay_order_id: r.razorpay_order_id,
+      razorpay_payment_id: r.razorpay_payment_id,
+      razorpay_signature: r.razorpay_signature,
+    }),
+  });
+  if (!res.ok) {
+    toast("error", `${errMsg(res, "Couldn't confirm the payment")} — if money was taken, tell staff and quote ${r.razorpay_payment_id}`);
+    return;
+  }
+  afterPayment(res.data, paid);
+}
+
+function afterPayment(order, paidNow) {
+  invalidateHistoryCache();
+  receiptTokens[order.id] = order.receipt_token;
+  if (order.status === "paid") {
+    lastPaidOrderId = order.id;
+    delete lastSeen[billTable];
+    toast("success", `${isTA(billTable) ? "Takeaway" : tableLabel(billTable)} paid${order.invoice_no ? " — " + order.invoice_no : ""}`);
+    closeBillModal();
+    placedOrder = null;
+    if (portalMode === "staff" && isTA(billTable)) {
+      currentTable = tablesList.length ? tablesList[0].table_no : null;
+      updateServerBadge(); renderCart();
+    }
+    renderPlaced();
+    if (portalMode === "staff") refreshTableStrip();
+    showReceipt(order.id, portalMode === "customer");
+  } else {
+    toast("success", `Paid ${fmt(paidNow)} — ${fmt(order.balance_due)} still due`);
+    billOrder = order; placedOrder = order;
+    renderBillModal(); renderPlaced();
+    if (portalMode === "staff") refreshTableStrip();
+  }
+}
+
+async function requestBill() {
+  const res = await api(`/tables/${enc(billTable)}/request-bill`, { method: "POST" });
+  if (!res.ok) { toast("error", errMsg(res, "Couldn't reach staff")); return; }
+  toast("success", "Staff has been told — they'll bring your bill");
+  const t = await api(`/tables/${enc(billTable)}/tab`, { quiet: true });
+  if (t.ok && t.data.order) { billOrder = t.data.order; renderBillModal(); }
 }
 
 async function applyOwnerDirectDiscount() {
-  const pct = parseFloat(document.getElementById("ownerDirectPct").value);
+  const pct = parseFloat($("ownerDirectPct").value);
   if (!pct || pct <= 0 || pct > 100) { toast("error", "Enter a discount percent between 1 and 100"); return; }
-  // Owner applies directly via the same request+approve pipeline, resolved instantly
-  const reqRes = await api(`/tables/${billTable}/discount-request`, { method: "POST", body: JSON.stringify({}) });
-  if (!reqRes.ok) { toast("error", (reqRes.data && reqRes.data.error) || "Couldn't apply discount"); return; }
-  const approveRes = await api(`/discount-requests/${reqRes.data.id}/resolve`, {
+  // The owner uses the same request + approve pipeline, resolved on the spot.
+  const reqRes = await api(`/tables/${enc(billTable)}/discount-request`, { method: "POST", body: JSON.stringify({}) });
+  if (!reqRes.ok) { toast("error", errMsg(reqRes, "Couldn't apply the discount")); return; }
+  const ok = await api(`/discount-requests/${reqRes.data.id}/resolve`, {
     method: "POST", body: JSON.stringify({ action: "approve", discount_percent: pct }),
   });
-  if (!approveRes.ok) { toast("error", "Couldn't apply discount"); return; }
+  if (!ok.ok) { toast("error", errMsg(ok, "Couldn't apply the discount")); return; }
   toast("success", `${pct}% discount applied`);
-  const res = await api(`/tables/${billTable}/tab`);
-  billOrder = res.data.order;
-  renderBillModal();
+  invalidateHistoryCache();
+  const res = await api(`/tables/${enc(billTable)}/tab`);
+  if (res.ok) { billOrder = res.data.order; placedOrder = billOrder; renderBillModal(); renderPlaced(); }
 }
 
-/* ── discount request UI (customer side) + polling ─────────────────── */
+/* ── discount request (customer side) ──────────────────────────────── */
 async function renderDiscountSection() {
-  const el = document.getElementById("discountSection");
-  if (!el || portalMode !== "customer") { if (el) el.innerHTML = ""; return; }
-  const res = await api(`/tables/${billTable}/discount-status`);
+  const el = $("discountSection");
+  if (!el || portalMode !== "customer") return;
+  const res = await api(`/tables/${enc(billTable)}/discount-status`, { quiet: true });
   const status = res.ok ? res.data.status : "none";
-
   if (status === "pending") {
     el.innerHTML = `<div class="discount-box pending">⏳ Discount request sent — waiting for the owner to respond…</div>`;
   } else if (status === "approved") {
-    el.innerHTML = `<div class="discount-box">🎉 ${res.data.discount_percent}% discount approved! It's reflected in your total above.</div>`;
-    stopDiscountPoll();
+    el.innerHTML = `<div class="discount-box">🎉 ${res.data.discount_percent}% discount approved! It's in your total above.</div>`;
   } else if (status === "denied") {
     el.innerHTML = `<div class="discount-box denied">Your discount request was declined. You can still pay the full amount.</div>`;
   } else {
-    el.innerHTML = `<button class="link-btn" onclick="requestDiscount()">Request a discount</button>`;
+    el.innerHTML = `<button class="link-btn" data-act="requestDiscount">Request a discount</button>`;
   }
 }
 
 async function requestDiscount() {
-  const res = await api(`/tables/${billTable}/discount-request`, { method: "POST", body: JSON.stringify({}) });
-  if (!res.ok) { toast("error", (res.data && res.data.error) || "Couldn't request a discount"); return; }
+  const res = await api(`/tables/${enc(billTable)}/discount-request`, { method: "POST", body: JSON.stringify({}) });
+  if (!res.ok) { toast("error", errMsg(res, "Couldn't request a discount")); return; }
   toast("success", "Discount requested — hang tight!");
-  startDiscountPoll();
   renderDiscountSection();
 }
 
-function startDiscountPoll() {
-  stopDiscountPoll();
-  discountPollTimer = setInterval(async () => {
-    if (!document.getElementById("billModal").classList.contains("open")) { stopDiscountPoll(); return; }
-    const res = await api(`/tables/${billTable}/tab`);
-    if (res.ok && res.data.order) {
-      const prevTotal = billOrder ? billOrder.total : null;
-      billOrder = res.data.order;
-      if (prevTotal !== null && billOrder.total !== prevTotal) renderBillModal();
-      else renderDiscountSection();
-    }
+// While the customer's bill is open, keep it in step with what staff do (accepting rounds, discounts).
+function startBillPoll() {
+  stopBillPoll();
+  billPollTimer = setInterval(async () => {
+    if (!$("billModal").classList.contains("open")) { stopBillPoll(); return; }
+    const res = await api(`/tables/${enc(billTable)}/tab`, { quiet: true });
+    if (!res.ok) return;
+    const o = res.data.order;
+    if (!o) { stopBillPoll(); refreshPlaced(true); return; }   // paid / voided / moved: refreshPlaced shows what happened
+    const sig = x => [x.total, x.paid_total, x.bill_requested_at, x.items.map(i => `${i.ticket_status}${i.voided}`).join()].join("|");
+    const changed = !billOrder || sig(billOrder) !== sig(o);
+    billOrder = o; placedOrder = o;
+    if (changed) { renderBillModal(); renderPlaced(); } else renderDiscountSection();
   }, 4000);
 }
-function stopDiscountPoll() {
-  if (discountPollTimer) { clearInterval(discountPollTimer); discountPollTimer = null; }
-}
-
-/* ── confirm payment (cash / card / upi / online-via-Razorpay) ──────── */
-function confirmPay() {
-  if (!billPaymentMethod) return;
-  if (billPaymentMethod === "online") {
-    payViaRazorpay();
-  } else {
-    settleTab(billPaymentMethod, {});
-  }
-}
-
-async function payViaRazorpay() {
-  if (typeof Razorpay === "undefined") {
-    toast("error", "Payment gateway didn't load — check your connection and try again");
-    return;
-  }
-  if (!RAZORPAY_CONFIGURED) {
-    toast("error", "Online payment isn't set up on this server yet");
-    return;
-  }
-  const payBtn = document.getElementById("confirmPayBtn");
-  payBtn.disabled = true;
-  // Step 1: server mints a Razorpay order for the CURRENT server-computed
-  // total — Checkout can then only ever charge exactly that amount.
-  const orderRes = await api(`/tables/${billTable}/create-payment-order`, { method: "POST" });
-  payBtn.disabled = false;
-  if (!orderRes.ok) {
-    toast("error", (orderRes.data && orderRes.data.message) || "Couldn't start the payment");
-    return;
-  }
-  const { razorpay_order_id, amount, key_id } = orderRes.data;
-  const options = {
-    key: key_id,
-    amount, currency: "INR",
-    order_id: razorpay_order_id,
-    name: "Brew & Co.",
-    description: `${billTable} bill`,
-    handler: function (response) {
-      // Step 2: hand the signed response straight to the server — it
-      // verifies the signature itself before accepting the payment.
-      settleTab("online", {
-        razorpay_payment_id: response.razorpay_payment_id,
-        razorpay_signature: response.razorpay_signature,
-      });
-    },
-    theme: { color: "#3b1f12" },
-    modal: { ondismiss: function () { toast("error", "Payment cancelled"); } },
-  };
-  const rzp = new Razorpay(options);
-  rzp.open();
-}
-
-async function settleTab(method, paymentFields) {
-  const res = await api(`/tables/${billTable}/pay`, {
-    method: "POST",
-    body: JSON.stringify({ payment_method: method, ...paymentFields }),
-  });
-  if (!res.ok) { toast("error", (res.data && res.data.error) || "Payment failed"); return; }
-  lastPaidOrderId = res.data.id;
-  receiptTokens[res.data.id] = res.data.receipt_token;
-  toast("success", `${billTable} paid!`);
-  invalidateHistoryCache();
-  closeBillModal();
-  if (portalMode === "owner") refreshTableStrip();
-  showReceipt(res.data.id, portalMode === "customer");
+function stopBillPoll() {
+  if (billPollTimer) { clearInterval(billPollTimer); billPollTimer = null; }
 }
 
 /* ══════════════════════════════════════════════════
-   RECEIPT
+   RECEIPT / TAX INVOICE / PRINT
 ══════════════════════════════════════════════════ */
-const PAYMENT_LABELS = { cash: "Cash", card: "Card", upi: "UPI", online: "Online" };
+let currentReceipt = null;
 
 async function showReceipt(orderId, offerReview) {
-  const token = receiptTokens[orderId];
-  const qs = token ? `?token=${encodeURIComponent(token)}` : "";
-  const res = await api(`/orders/${orderId}/receipt${qs}`);
+  const tok = receiptTokens[orderId];
+  const res = await api(`/orders/${orderId}/receipt${tok ? `?token=${enc(tok)}` : ""}`);
   if (!res.ok) { toast("error", "Couldn't load the receipt"); return; }
-  const r = res.data.receipt;
+  openReceipt(res.data.receipt, offerReview);
+}
 
-  document.getElementById("receiptCard").innerHTML = `
-    <div class="receipt-header">
-      <div class="receipt-cafe">${esc(r.cafe_name)}</div>
-      <div class="receipt-addr">${esc(r.address)}</div>
-    </div>
-    <div class="receipt-body">
-      <div class="receipt-meta">
-        Order <b>#${r.order_id}</b> · Table <b>${esc(r.table_no) || "—"}</b>
-        ${r.payment_method ? ` · Paid via <b>${esc(PAYMENT_LABELS[r.payment_method] || r.payment_method)}</b>` : ""}<br/>
-        ${fmtDate(r.created_at)}
-      </div>
-      <div class="receipt-items">
-        ${r.items.map(it => `
-          <div class="ri-row">
-            <span>${esc(it.name)}${(it.modifiers && it.modifiers.length) ? `<div class="ri-mods">${it.modifiers.map(m => esc(m.option)).join(", ")}</div>` : ""} × ${it.quantity}</span>
-            <span>${fmt(it.line_total)}</span>
-          </div>
-        `).join("")}
-        <div class="ri-row divider">
-          <span>Subtotal</span><span>${fmt(r.subtotal)}</span>
-        </div>
-        <div class="ri-row">
-          <span>GST (${r.tax_rate})</span><span>${fmt(r.tax)}</span>
-        </div>
-        ${r.discount ? `<div class="ri-row"><span>Discount (${r.discount_percent}%)</span><span>− ${fmt(r.discount)}</span></div>` : ""}
-        <div class="ri-row total-row">
-          <span>TOTAL</span><span>${fmt(r.total)}</span>
-        </div>
-      </div>
-      <div class="receipt-thanks">${esc(r.thank_you)}</div>
-    </div>
+function openReceipt(r, offerReview) {
+  currentReceipt = r;
+  $("receiptCard").innerHTML = `
+    <div class="receipt-body"><div class="p-doc">${receiptDoc(r)}</div></div>
     <div class="receipt-actions">
-      <button class="btn btn-outline" style="flex:1" onclick="closeReceipt(${offerReview ? "true" : "false"})">Close</button>
-      <button class="btn btn-primary" style="flex:1" onclick="window.print()">Print</button>
-    </div>
-  `;
-
-  document.getElementById("receiptModal").classList.add("open");
+      <button class="btn btn-outline" style="flex:1" data-act="closeReceipt" data-review="${offerReview ? 1 : 0}">Close</button>
+      <button class="btn btn-primary" style="flex:1" data-act="printReceipt">🖨 Print</button>
+    </div>`;
+  $("receiptModal").classList.add("open");
 }
 
 function closeReceipt(offerReview) {
-  document.getElementById("receiptModal").classList.remove("open");
+  $("receiptModal").classList.remove("open");
   if (offerReview) openReviewModal();
+}
+
+// One markup for the on-screen receipt and the 80 mm print: blank fields are left out.
+function receiptDoc(r) {
+  const row = (a, b, cls = "") => `<div class="p-row ${cls}"><span>${a}</span><span>${b}</span></div>`;
+  const head = [r.address, r.phone && `Ph: ${r.phone}`, r.gstin && `GSTIN: ${r.gstin}`, r.fssai && `FSSAI: ${r.fssai}`].filter(Boolean);
+  const title = r.title + (r.status === "paid" ? "" : r.status === "cancelled" ? " — VOID" : " (provisional)");
+  const who = r.order_type === "takeaway" ? `Takeaway · Token ${r.token_no}` : tableLabel(r.table_no);
+  const tb = r.tax_breakup;
+  return `
+    <div class="p-center p-cafe">${esc(r.cafe_name)}</div>
+    ${head.map(l => `<div class="p-center p-small">${esc(l)}</div>`).join("")}
+    <div class="p-title">${esc(title)}</div>
+    <div class="p-small">${r.invoice_no ? `Invoice: <b>${esc(r.invoice_no)}</b><br>` : ""}${esc(who)}${r.customer ? ` · ${esc(r.customer)}` : ""}<br>${fmtDate(r.paid_at || r.created_at)}</div>
+    <div class="p-hr"></div>
+    ${r.items.map(it => row(`${esc(it.name)} × ${it.quantity}`, fmt(it.line_total))
+      + ((it.modifiers && it.modifiers.length) ? `<div class="p-mods">${it.modifiers.map(m => esc(m.option)).join(", ")}</div>` : "")).join("")}
+    <div class="p-hr"></div>
+    ${row("Subtotal", fmt(r.subtotal))}
+    ${r.discount ? row(`Discount (${r.discount_percent}%)`, "− " + fmt(r.discount)) + row("Taxable value", fmt(r.taxable_value)) : ""}
+    ${tb ? row(`CGST ${tb.cgst_rate}%`, fmt(tb.cgst)) + row(`SGST ${tb.sgst_rate}%`, fmt(tb.sgst)) : ""}
+    <div class="p-hr"></div>
+    ${row("TOTAL", fmt(r.total), "p-total")}
+    ${r.payments.map(p => row(`${esc(PAYMENT_LABELS[p.method] || p.method)}${p.ref ? ` (${esc(p.ref)})` : ""}`, fmt(p.amount))).join("")}
+    ${r.balance_due > 0 && r.status !== "cancelled" ? row("Balance due", fmt(r.balance_due), "p-total") : ""}
+    ${r.gstin && r.sac_code ? `<div class="p-small p-center">SAC ${esc(r.sac_code)}</div>` : ""}
+    <div class="p-hr"></div>
+    <div class="p-center">${esc(r.thank_you)}</div>`;
+}
+
+function printHtml(inner) {
+  $("printArea").innerHTML = `<div class="p-doc">${inner}</div>`;
+  window.print();
+}
+window.addEventListener("afterprint", () => { $("printArea").innerHTML = ""; });
+
+async function printBill() {
+  const o = billOrder;
+  const res = await api(`/orders/${o.id}/receipt?token=${enc(o.receipt_token)}`);
+  if (!res.ok) { toast("error", "Couldn't load the bill to print"); return; }
+  printHtml(receiptDoc(res.data.receipt));
+}
+
+function printKot(id) {
+  const t = kitchenTickets.find(x => x.id === id);
+  if (!t) return;
+  const label = t.order_type === "takeaway" ? `Takeaway · Token ${t.token_no}` : tableLabel(t.table_no);
+  printHtml(`
+    <div class="p-title">KITCHEN ORDER</div>
+    <div class="p-center p-cafe">${esc(label)}</div>
+    <div class="p-center p-small">Round ${t.round_no} · ${fmtDate(t.created_at)}${t.customer ? ` · ${esc(t.customer)}` : ""}</div>
+    <div class="p-hr"></div>
+    ${t.items.map(i => `<div class="p-row p-total"><span>${i.quantity} × ${esc(i.name)}</span></div>`
+      + ((i.modifiers && i.modifiers.length) ? `<div class="p-mods">${i.modifiers.map(m => esc(m.option)).join(", ")}</div>` : "")).join("")}`);
 }
 
 /* ══════════════════════════════════════════════════
@@ -2596,9 +3253,9 @@ function renderReviewModal() {
   document.getElementById("reviewModalCard").innerHTML = `
     <div class="receipt-header"><div class="receipt-cafe">How was it?</div></div>
     <div class="review-modal-body">
-      <div style="font-size:.85rem;color:var(--muted);margin-bottom:4px;">Rate ${server}</div>
+      <div style="font-size:.85rem;color:var(--muted);margin-bottom:4px;">Rate ${esc(server)}</div>
       <div class="star-row">${starRow("server", reviewServerRating)}</div>
-      <div style="font-size:.85rem;color:var(--muted);margin-bottom:4px;">Rate Brew &amp; Co.</div>
+      <div style="font-size:.85rem;color:var(--muted);margin-bottom:4px;">Rate ${esc(CFG.cafe_name)}</div>
       <div class="star-row">${starRow("cafe", reviewCafeRating)}</div>
       <textarea id="reviewComment" placeholder="Anything you'd like to add? (optional)" style="width:100%;min-height:70px;border:1.5px solid var(--border);border-radius:8px;padding:10px;font-family:inherit;font-size:.85rem;resize:vertical;"></textarea>
       <button class="btn btn-primary" style="width:100%;justify-content:center;margin-top:14px;" onclick="submitReview()">Submit Review</button>
@@ -2630,11 +3287,268 @@ async function submitReview() {
 }
 
 /* ══════════════════════════════════════════════════
+   KITCHEN  (tickets = one per "Place Order" tap)
+══════════════════════════════════════════════════ */
+const K_NEXT = { new: "preparing", preparing: "ready", ready: "served" };
+const K_LABEL = { new: "New", preparing: "Preparing", ready: "Ready" };
+const K_CTA = { new: "Start preparing", preparing: "Mark ready", ready: "Mark served" };
+let kitchenTickets = [];
+let kSeen = null;           // ids already on screen; null until the first load so we don't beep for old tickets
+
+const ticketLabel = t => t.order_type === "takeaway" ? `Takeaway · Token ${t.token_no}` : tableLabel(t.table_no);
+const modsText = it => (it.modifiers || []).map(m => esc(m.option)).join(", ");
+
+async function pollKitchen() {
+  const res = await api("/kitchen/queue", { quiet: true });
+  if (!res.ok) return;
+  const list = res.data.filter(t => t.status in K_NEXT);
+  const fresh = kSeen ? list.filter(t => !kSeen.has(t.id)).map(t => t.id) : [];
+  kSeen = new Set(list.map(t => t.id));
+  kitchenTickets = list;
+  setBadge("kitchenBadge", list.filter(t => t.status === "new").length);
+  if (fresh.length && (me.role === "kitchen" || activeView === "kitchen")) beep();
+  if (activeView === "kitchen") renderKitchen(fresh);
+}
+
+function renderKitchen(fresh = []) {
+  const el = $("kitchenContent");
+  if (!kitchenTickets.length) {
+    el.innerHTML = `<div style="text-align:center;color:var(--muted);padding:40px;">No open tickets right now.</div>`;
+    return;
+  }
+  el.innerHTML = `<div class="kitchen-grid">${kitchenTickets.map(t => `
+    <div class="kitchen-card kstatus-${t.status} ${fresh.includes(t.id) ? "fresh" : ""}">
+      <div class="kitchen-card-head">
+        <span class="kitchen-table">${esc(ticketLabel(t))}</span>
+        <span class="kitchen-age">Round ${t.round_no} · ${ago(t.created_at)}</span>
+      </div>
+      <div style="margin-bottom:10px;"><span class="kitchen-status-pill kstatus-${t.status}">${K_LABEL[t.status]}</span>${t.customer ? ` <span class="kitchen-age">${esc(t.customer)}</span>` : ""}</div>
+      <div class="kitchen-items">${t.items.map(i => `
+        <div class="kitchen-item-row"><span class="kitchen-item-qty">${i.quantity}×</span>
+          <span>${esc(i.name)}${modsText(i) ? `<div class="kitchen-item-mods">${modsText(i)}</div>` : ""}</span></div>`).join("")}</div>
+      <div class="kitchen-actions">
+        <button class="btn btn-primary needs-net" data-act="advance" data-id="${t.id}">${K_CTA[t.status]}</button>
+        <button class="btn btn-ghost" title="Print kitchen ticket" aria-label="Print kitchen ticket" data-act="kot" data-id="${t.id}">🖨</button>
+      </div>
+    </div>`).join("")}</div>`;
+}
+
+async function advanceTicket(id) {
+  const t = kitchenTickets.find(x => x.id === id);
+  if (!t || !K_NEXT[t.status]) return;
+  const res = await api(`/tickets/${id}/status`, { method: "PATCH", body: JSON.stringify({ status: K_NEXT[t.status] }) });
+  if (!res.ok) toast("error", errMsg(res, "Couldn't update the ticket"));
+  await pollKitchen();
+}
+
+/* ══════════════════════════════════════════════════
+   REQUESTS  (new customer rounds to accept + owner discount requests)
+══════════════════════════════════════════════════ */
+let pendingTickets = [], discReqs = [], reqCount = 0, reqSig = "";
+
+async function pollRequests() {
+  const [t, d] = await Promise.all([
+    api("/tickets/pending", { quiet: true }),
+    isRole("owner") ? api("/discount-requests?status=pending", { quiet: true }) : null,
+  ]);
+  if (!t.ok) return;
+  pendingTickets = t.data;
+  discReqs = d && d.ok ? d.data : [];
+  const n = pendingTickets.length + discReqs.length;
+  if (n > reqCount) beep();
+  reqCount = n;
+  setBadge("requestsBadge", n);
+  if (activeView === "requests") renderRequests();
+}
+
+function renderRequests(force) {
+  const el = $("requestsContent");
+  const sig = pendingTickets.map(t => t.id).join() + "|" + discReqs.map(r => r.id).join();
+  // don't wipe a discount % the owner is typing
+  if (!force && sig === reqSig && el.contains(document.activeElement)) return;
+  reqSig = sig;
+  const tickets = pendingTickets.length ? `
+    <div class="toolbar-row"><div class="subsection-title grow" style="margin:0;">New orders awaiting confirmation</div>
+      ${pendingTickets.length > 1 ? `<button class="btn btn-primary btn-sm needs-net" data-act="approveAll">Accept all</button>` : ""}</div>
+    ${pendingTickets.map(t => `
+      <div class="req-card">
+        <div class="req-info">
+          <div class="req-table">${esc(ticketLabel(t))}</div>
+          <div class="req-amount">Round ${t.round_no}${t.customer ? ` · ${esc(t.customer)}` : ""} · ${ago(t.created_at)}</div>
+          <div class="tk-items">${t.items.map(i => `<div>${i.quantity} × ${esc(i.name)}${modsText(i) ? ` <span class="muted">(${modsText(i)})</span>` : ""}</div>`).join("")}</div>
+        </div>
+        <div class="req-actions">
+          <button class="btn btn-primary needs-net" style="padding:8px 14px;" data-act="approve" data-id="${t.id}">Accept</button>
+          <button class="btn btn-outline needs-net" style="padding:8px 14px;" data-act="reject" data-id="${t.id}">Decline</button>
+        </div>
+      </div>`).join("")}` : "";
+  const discounts = isRole("owner") && discReqs.length ? `
+    <div class="subsection-title" style="margin-top:22px;">Discount requests</div>
+    ${discReqs.map(r => `
+      <div class="req-card">
+        <div class="req-info">
+          <div class="req-table">${esc(r.table_no)}</div>
+          <div class="req-amount">Current tab: ${fmt(r.current_subtotal != null ? r.current_subtotal : r.requested_amount)} · requested ${fmtDate(r.created_at)}</div>
+        </div>
+        <div class="req-actions">
+          <input class="tiny-input" id="pct-${r.id}" type="number" min="1" max="100" placeholder="%" />
+          <button class="btn btn-primary needs-net" style="padding:8px 14px;" data-act="resolve" data-id="${r.id}" data-action="approve">Approve</button>
+          <button class="btn btn-outline needs-net" style="padding:8px 14px;" data-act="resolve" data-id="${r.id}" data-action="deny">Deny</button>
+        </div>
+      </div>`).join("")}` : "";
+  el.innerHTML = tickets + discounts ||
+    `<div style="text-align:center;color:var(--muted);padding:40px;">Nothing waiting — you're all caught up.</div>`;
+}
+
+async function approveTicket(id) {
+  const res = await api(`/tickets/${id}/approve`, { method: "POST" });
+  if (!res.ok) toast("error", errMsg(res, "Couldn't accept the order"));
+  await pollRequests();
+  refreshTableStrip();
+}
+
+async function rejectTicket(id) {
+  const v = await dialog({
+    title: "Decline this order?", ok: "Decline", danger: true,
+    fields: [{ name: "reason", label: "Reason (optional)", maxlength: 200, placeholder: "e.g. out of stock" }],
+    submit: async v => {
+      const res = await api(`/tickets/${id}/reject`, { method: "POST", body: JSON.stringify({ reason: v.reason || undefined }) });
+      if (!res.ok) return errMsg(res, "Couldn't decline the order");
+    },
+  });
+  if (v) { await pollRequests(); refreshTableStrip(); }
+}
+
+async function approveAll() {
+  for (const t of pendingTickets.slice()) {
+    const res = await api(`/tickets/${t.id}/approve`, { method: "POST" });
+    if (!res.ok) { toast("error", errMsg(res, "Couldn't accept an order")); break; }
+  }
+  await pollRequests();
+  refreshTableStrip();
+}
+
+async function resolveRequest(id, action) {
+  let pct;
+  if (action === "approve") {
+    pct = parseFloat($(`pct-${id}`).value);
+    if (!(pct > 0 && pct <= 100)) { toast("error", "Enter a discount percent between 1 and 100"); return; }
+  }
+  const res = await api(`/discount-requests/${id}/resolve`, { method: "POST", body: JSON.stringify({ action, discount_percent: pct }) });
+  if (!res.ok) toast("error", errMsg(res, "Couldn't update the request"));
+  else toast("success", action === "approve" ? `${pct}% discount approved` : "Request declined");
+  invalidateHistoryCache();
+  await pollRequests();
+}
+
+/* ══════════════════════════════════════════════════
+   DAY CLOSE  (owner + cashier)
+══════════════════════════════════════════════════ */
+let closeDate = null, closeCash = 0;
+
+async function loadClose(date) {
+  const el = $("closeContent");
+  closeDate = date || closeDate || cafeToday();
+  el.innerHTML = `<div class="loader">Loading…</div>`;
+  const [sum, bills, past] = await Promise.all([
+    api(`/shifts/summary?date=${closeDate}`),
+    api(`/orders?status=paid&date=${closeDate}&limit=200`),
+    isRole("owner") ? api("/shifts?limit=30") : null,
+  ]);
+  if (!sum.ok) { el.innerHTML = `<div class="loader">Could not load the summary</div>`; return; }
+  renderClose(sum.data, bills.ok ? bills.data : [], past && past.ok ? past.data : null);
+}
+
+function renderClose(s, bills, past) {
+  const el = $("closeContent");
+  closeCash = s.cash_collected;
+  const card = (l, v, sub) => `<div class="stat-card"><div class="stat-label">${l}</div><div class="stat-val">${v}</div><div class="stat-sub">${sub}</div></div>`;
+  const c = s.closed;
+  el.innerHTML = `
+    <div class="toolbar-row"><label class="muted" for="closeDateInput">Date</label>
+      <input type="date" id="closeDateInput" value="${escAttr(s.date)}" max="${cafeToday()}" /></div>
+    <div class="stats-grid">
+      ${card("Sales", fmt(s.revenue), `${s.orders_paid} paid bill${s.orders_paid === 1 ? "" : "s"}`)}
+      ${card("GST", fmt(s.tax), "collected")}
+      ${card("Discounts", fmt(s.discount), "given")}
+      ${card("Voided", fmt(s.voids.total), `${s.voids.count} bill${s.voids.count === 1 ? "" : "s"}`)}
+    </div>
+    ${s.open_tabs.count && !c ? `<div class="notice">⚠ ${s.open_tabs.count} open tab${s.open_tabs.count > 1 ? "s" : ""} worth ${fmt(s.open_tabs.total)} still unpaid — settle or void ${s.open_tabs.count > 1 ? "them" : "it"} before closing.</div>` : ""}
+    <div class="report-grid" style="margin-bottom:18px;">
+      <div class="report-card">
+        <div class="report-card-title">💳  How it was paid</div>
+        ${s.by_method.length ? s.by_method.map(m => `<div class="top-item"><div class="top-item-name">${esc(PAYMENT_LABELS[m.method] || m.method)}</div>
+          <div class="top-item-qty">${m.count} payment${m.count === 1 ? "" : "s"}</div><div class="top-item-rev">${fmt(m.amount)}</div></div>`).join("")
+          : `<div class="muted" style="font-size:.82rem">No payments yet</div>`}
+      </div>
+      <div class="report-card">
+        <div class="report-card-title">🧮  Cash drawer</div>
+        ${c ? `
+          <div class="bill-row"><span>Opening float</span><span>${fmt(c.opening_float)}</span></div>
+          <div class="bill-row"><span>Cash collected</span><span>${fmt(c.cash_collected)}</span></div>
+          <div class="bill-row"><span>Expected</span><span>${fmt(c.expected_cash)}</span></div>
+          <div class="bill-row"><span>Counted</span><span>${fmt(c.counted_cash)}</span></div>
+          <div class="bill-row grand ${c.variance < 0 ? "due" : ""}"><span>Variance</span><span>${c.variance > 0 ? "+" : ""}${fmt(c.variance)}</span></div>
+          <div class="muted" style="font-size:.76rem;margin-top:8px;">Closed by ${esc(c.closed_by)} · ${fmtDate(c.closed_at)}${c.note ? ` · ${esc(c.note)}` : ""}</div>
+        ` : `
+          <div class="bill-row"><span>Cash collected</span><span>${fmt(s.cash_collected)}</span></div>
+          <div class="pay-fields">
+            <div class="form-field"><label>Opening float (₹)</label><input id="closeOpen" type="number" min="0" step="0.01" value="0" /></div>
+            <div class="form-field"><label>Cash counted (₹)</label><input id="closeCounted" type="number" min="0" step="0.01" /></div>
+            <div class="form-field full"><label>Note (optional)</label><input id="closeNote" maxlength="200" /></div>
+          </div>
+          <div class="bill-row" style="margin-top:8px;"><span>Expected in drawer</span><span id="closeExpected">${fmt(s.cash_collected)}</span></div>
+          <div class="change-due" id="closeVariance"></div>
+          <button class="btn btn-primary needs-net" style="width:100%;margin-top:10px;" data-act="closeDay">Close the day</button>
+        `}
+      </div>
+    </div>
+    <div class="subsection-title">Paid bills</div>
+    <div class="data-wrap"><table class="history-table"><thead><tr><th>Invoice</th><th>${s.date === cafeToday() ? "Table" : "Table"}</th><th>Paid</th><th class="num">Total</th><th>Method</th><th></th></tr></thead><tbody>
+      ${bills.map(b => `<tr><td><b>${esc(b.invoice_no || "#" + b.id)}</b></td>
+        <td>${b.order_type === "takeaway" ? "Token " + b.token_no : esc(b.table_no)}</td><td>${b.paid_at ? fmtTime(b.paid_at) : "—"}</td>
+        <td class="num">${fmt(b.total)}</td><td>${esc(PAYMENT_LABELS[b.payment_method] || b.payment_method || "—")}</td>
+        <td><button class="btn btn-outline btn-sm" data-act="receipt" data-id="${b.id}">Reprint</button></td></tr>`).join("")
+        || `<tr><td colspan="6" style="text-align:center;padding:24px;color:var(--muted)">No paid bills on this day</td></tr>`}
+    </tbody></table></div>
+    ${past ? `
+      <div class="subsection-title" style="margin-top:24px;">Past closes</div>
+      <div class="data-wrap"><table class="history-table"><thead><tr><th>Date</th><th class="num">Opening</th><th class="num">Cash</th><th class="num">Expected</th><th class="num">Counted</th><th class="num">Variance</th><th>By</th></tr></thead><tbody>
+        ${past.map(p => `<tr><td>${fmtDay(p.business_date)}</td><td class="num">${fmt(p.opening_float)}</td><td class="num">${fmt(p.cash_collected)}</td>
+          <td class="num">${fmt(p.expected_cash)}</td><td class="num">${fmt(p.counted_cash)}</td>
+          <td class="num ${p.variance < 0 ? "neg" : p.variance > 0 ? "pos" : ""}">${fmt(p.variance)}</td><td>${esc(p.closed_by)}</td></tr>`).join("")
+          || `<tr><td colspan="7" style="text-align:center;padding:24px;color:var(--muted)">No days closed yet</td></tr>`}
+      </tbody></table></div>` : ""}`;
+}
+
+// Display only (paise as integers); the server computes the real expected cash and variance on close.
+function updateCloseHelper() {
+  if (!$("closeOpen")) return;
+  const expected = Math.round((parseFloat($("closeOpen").value) || 0) * 100) + Math.round(closeCash * 100);
+  $("closeExpected").textContent = fmt(expected / 100);
+  const counted = parseFloat($("closeCounted").value);
+  const diff = Math.round(counted * 100) - expected;
+  $("closeVariance").textContent = Number.isNaN(counted) ? "" : diff === 0 ? "Drawer matches" : diff > 0 ? `Over by ${fmt(diff / 100)}` : `Short by ${fmt(-diff / 100)}`;
+}
+
+async function closeDay() {
+  const counted = parseFloat($("closeCounted").value);
+  if (!(counted >= 0)) { toast("error", "Enter the cash you counted in the drawer"); return; }
+  const ok = await confirmDlg("Close the day?", `Counted cash ${fmt(counted)}. This can't be undone.`, "Close the day", false);
+  if (!ok) return;
+  const res = await api("/shifts/close", { method: "POST", body: JSON.stringify({
+    date: closeDate, opening_float: parseFloat($("closeOpen").value) || 0, counted_cash: counted, note: $("closeNote").value.trim() || undefined }) });
+  if (!res.ok) { toast("error", errMsg(res, "Couldn't close the day")); return; }
+  toast("success", "Day closed");
+  loadClose(closeDate);
+}
+
+/* ══════════════════════════════════════════════════
    REPORTS
 ══════════════════════════════════════════════════ */
 async function loadReports(period = "today") {
   currentPeriod = period;
-  const el = document.getElementById("reportsContent");
+  const el = $("reportsContent");
   const cacheKey = `reports:${period}`;
   const cached = _cache[cacheKey];
   if (cached && Date.now() - cached.ts < CACHE_TTL) {
@@ -2650,61 +3564,128 @@ async function loadReports(period = "today") {
 }
 
 function renderReports(data, period) {
-  const el = document.getElementById("reportsContent");
   const s = data.summary;
-  const maxRev = Math.max(...(data.daily.map(d => d.revenue)), 1);
-
-  el.innerHTML = `
+  const maxRev = Math.max(...data.daily.map(d => d.revenue), 1);
+  const span = period === "today" ? "today" : `last ${period === "week" ? "7" : "30"} days`;
+  const card = (l, v, sub) => `<div class="stat-card"><div class="stat-label">${l}</div><div class="stat-val">${v}</div><div class="stat-sub">${sub}</div></div>`;
+  $("reportsContent").innerHTML = `
     <div class="stats-grid">
-      <div class="stat-card">
-        <div class="stat-label">Revenue</div>
-        <div class="stat-val">${fmt(s.revenue)}</div>
-        <div class="stat-sub">${period === "today" ? "today" : `last ${period === "week" ? "7" : "30"} days`}</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">Orders</div>
-        <div class="stat-val">${s.order_count}</div>
-        <div class="stat-sub">paid orders</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">Avg Order</div>
-        <div class="stat-val">${fmt(s.avg_order)}</div>
-        <div class="stat-sub">per ticket</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">Tax Collected</div>
-        <div class="stat-val">${fmt(s.tax_collected)}</div>
-        <div class="stat-sub">GST (5%)</div>
-      </div>
+      ${card("Revenue", fmt(s.revenue), span)}
+      ${card("Bills", s.order_count, "paid")}
+      ${card("Avg Bill", fmt(s.avg_order), "per bill")}
+      ${card("GST Collected", fmt(s.tax_collected), `GST (${CFG.tax_rate}%) on ${fmt(s.taxable_value)}`)}
+      ${card("Discounts", fmt(s.discount), span)}
+      ${card("Voided", fmt(s.voids_total), `${s.voids_count} bill${s.voids_count === 1 ? "" : "s"}`)}
     </div>
     <div class="report-grid">
       <div class="report-card">
         <div class="report-card-title">🏆  Top Items</div>
         ${data.top_items.length ? data.top_items.map((it, i) => `
           <div class="top-item">
-            <div class="top-item-rank">${i+1}</div>
+            <div class="top-item-rank">${i + 1}</div>
             <div class="top-item-name">${esc(it.name)}</div>
             <div class="top-item-qty">${it.qty} sold</div>
             <div class="top-item-rev">${fmt(it.revenue)}</div>
-          </div>
-        `).join("") : `<div style="font-size:.82rem;color:var(--muted)">No data yet</div>`}
+          </div>`).join("") : `<div style="font-size:.82rem;color:var(--muted)">No data yet</div>`}
       </div>
       <div class="report-card">
         <div class="report-card-title">📈  Daily Revenue</div>
         <div class="bar-chart">
           ${data.daily.length ? data.daily.slice(-7).map(d => `
             <div class="bar-row">
-              <div class="bar-label">${new Date(d.day).toLocaleDateString("en-IN",{month:"short",day:"numeric"})}</div>
-              <div class="bar-track"><div class="bar-fill" style="width:${Math.round(d.revenue/maxRev*100)}%"></div></div>
+              <div class="bar-label">${new Date(d.day).toLocaleDateString("en-IN", { month: "short", day: "numeric" })}</div>
+              <div class="bar-track"><div class="bar-fill" style="width:${Math.round(d.revenue / maxRev * 100)}%"></div></div>
               <div class="bar-val">${fmt(d.revenue)}</div>
-            </div>
-          `).join("") : `<div style="font-size:.82rem;color:var(--muted)">No data yet</div>`}
+            </div>`).join("") : `<div style="font-size:.82rem;color:var(--muted)">No data yet</div>`}
         </div>
       </div>
-    </div>
-  `;
+      <div class="report-card">
+        <div class="report-card-title">💳  By Payment Method</div>
+        ${data.by_method.length ? data.by_method.map(m => `
+          <div class="top-item"><div class="top-item-name">${esc(PAYMENT_LABELS[m.method] || m.method)}</div>
+            <div class="top-item-qty">${m.count} payment${m.count === 1 ? "" : "s"}</div><div class="top-item-rev">${fmt(m.amount)}</div></div>`).join("")
+          : `<div style="font-size:.82rem;color:var(--muted)">No data yet</div>`}
+      </div>
+    </div>`;
 }
 
+/* ══════════════════════════════════════════════════
+   HISTORY
+══════════════════════════════════════════════════ */
+async function loadHistory(page = 1) {
+  histPage = page;
+  const el = $("historyContent");
+  const cacheKey = `history:${page}:${histSort}:${selectedDate || "all"}`;
+  const cached = _cache[cacheKey];
+  if (cached && Date.now() - cached.ts < CACHE_TTL) { renderHistory(cached.data, page); return; }
+  el.innerHTML = `<div class="loader">Loading…</div>`;
+  let url = `/reports/order-history?page=${page}&per_page=15&sort=${histSort}`;
+  if (selectedDate) url += `&date=${selectedDate}`;
+  const res = await api(url);
+  if (!res.ok) { el.innerHTML = `<div class="loader">Could not load history</div>`; return; }
+  _cache[cacheKey] = { ts: Date.now(), data: res.data };
+  renderHistory(res.data, page);
+}
+
+function invalidateHistoryCache() {
+  Object.keys(_cache).forEach(k => { if (k.startsWith("history:") || k.startsWith("reports:")) delete _cache[k]; });
+}
+
+async function exportOrderHistoryCsv() {
+  const btn = $("exportCsvBtn");
+  btn.disabled = true;
+  try {
+    const r = await fetch(`${API}/reports/order-history/export${selectedDate ? `?date=${selectedDate}` : ""}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!r.ok) { toast("error", "Couldn't export CSV"); return; }
+    const url = URL.createObjectURL(await r.blob());
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${CFG.cafe_name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-orders-${selectedDate || "all"}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  } catch (e) {
+    toast("error", "Couldn't export CSV");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function renderHistory(data, page) {
+  const rows = data.orders.map(o => `
+    <tr>
+      <td><b>${esc(o.invoice_no || "#" + o.id)}</b></td>
+      <td>${o.order_type === "takeaway" ? "Token " + o.token_no : esc(o.table_no || "—")}</td>
+      <td>${fmtDate(o.created_at)}</td>
+      <td>${o.item_count != null ? `${o.item_count} item${o.item_count !== 1 ? "s" : ""}` : "—"}</td>
+      <td class="num">${fmt(o.total)}</td>
+      <td>${o.payment_method ? esc(PAYMENT_LABELS[o.payment_method] || o.payment_method) : "—"}${o.placed_by === "owner" ? " <span style='color:var(--muted);font-size:.7rem'>(owner)</span>" : ""}</td>
+      <td><span class="status-pill status-${escAttr(o.status)}" ${o.void_reason ? `title="${escAttr(o.void_reason)}"` : ""}>${o.status === "cancelled" ? "VOID" : esc(o.status)}</span></td>
+      <td>
+        <div class="history-row-actions">
+          <button class="btn btn-outline" style="padding:5px 10px;font-size:.75rem" data-act="receipt" data-id="${o.id}">${o.status === "paid" ? "Reprint" : "Receipt"}</button>
+          ${o.status !== "cancelled" ? `<button class="btn btn-ghost btn-sm" title="Void this bill" data-act="voidHistory" data-id="${o.id}" data-paid="${o.status === "paid" ? 1 : 0}" data-label="${escAttr(o.invoice_no || "#" + o.id)}">Void</button>` : ""}
+        </div>
+      </td>
+    </tr>`).join("");
+  const pages = Array.from({ length: data.total_pages }, (_, i) => i + 1).map(p =>
+    `<button class="page-btn ${p === page ? "active" : ""}" onclick="loadHistory(${p})">${p}</button>`).join("");
+  $("historyContent").innerHTML = `
+    <div class="data-wrap">
+      <table class="history-table">
+        <thead><tr><th>Bill</th><th>Table</th><th>Time</th><th>Items</th><th class="num">Total</th><th>Payment</th><th>Status</th><th></th></tr></thead>
+        <tbody>${rows || `<tr><td colspan="8" style="text-align:center;padding:30px;color:var(--muted)">No orders ${selectedDate ? "on this day" : "yet"}</td></tr>`}</tbody>
+      </table>
+    </div>
+    <div class="pagination">${pages}</div>`;
+}
+
+async function voidFromHistory(d) {
+  if (await voidOrder(Number(d.id), d.label, d.paid === "1")) loadHistory(histPage);
+}
 async function loadReviewsPanel() {
   const el = document.getElementById("reviewsContent");
   const res = await api("/reviews");
@@ -2733,104 +3714,6 @@ async function loadReviewsPanel() {
   `;
 }
 
-/* ══════════════════════════════════════════════════
-   HISTORY
-══════════════════════════════════════════════════ */
-async function loadHistory(page = 1) {
-  histPage = page;
-  const el = document.getElementById("historyContent");
-  const cacheKey = `history:${page}:${histSort}:${selectedDate || "all"}`;
-  const cached = _cache[cacheKey];
-  if (cached && Date.now() - cached.ts < CACHE_TTL) {
-    renderHistory(cached.data, page);
-    return;
-  }
-  el.innerHTML = `<div class="loader">Loading…</div>`;
-  let url = `/reports/order-history?page=${page}&per_page=15&sort=${histSort}`;
-  if (selectedDate) url += `&date=${selectedDate}`;
-  const res = await api(url);
-  if (!res.ok) { el.innerHTML = `<div class="loader">Could not load history</div>`; return; }
-  _cache[cacheKey] = { ts: Date.now(), data: res.data };
-  renderHistory(res.data, page);
-}
-
-function invalidateHistoryCache() {
-  Object.keys(_cache).forEach(k => { if (k.startsWith("history:") || k.startsWith("reports:")) delete _cache[k]; });
-}
-
-async function exportOrderHistoryCsv() {
-  const btn = document.getElementById("exportCsvBtn");
-  btn.disabled = true;
-  try {
-    const qs = selectedDate ? `?date=${selectedDate}` : "";
-    const r = await fetch(`${API}/reports/order-history/export${qs}`, {
-      headers: ownerToken ? { Authorization: `Bearer ${ownerToken}` } : {},
-    });
-    if (!r.ok) { toast("error", "Couldn't export CSV"); return; }
-    const blob = await r.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `brew-and-co-orders-${selectedDate || "all"}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  } catch (e) {
-    toast("error", "Couldn't export CSV");
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-function renderHistory(data, page) {
-  const el = document.getElementById("historyContent");
-  const rows = data.orders.map(o => `
-    <tr>
-      <td><b>#${o.id}</b></td>
-      <td>${o.table_no || "—"}</td>
-      <td>${fmtDate(o.created_at)}</td>
-      <td>${o.item_count} item${o.item_count !== 1 ? "s" : ""}</td>
-      <td>${fmt(o.total)}</td>
-      <td>${o.payment_method ? PAYMENT_LABELS[o.payment_method] || o.payment_method : "—"}${o.placed_by === "owner" ? " <span style='color:var(--muted);font-size:.7rem'>(owner)</span>" : ""}</td>
-      <td><span class="status-pill status-${o.status}">${o.status}</span></td>
-      <td>
-        <div class="history-row-actions">
-          <button class="btn btn-outline" style="padding:5px 10px;font-size:.75rem" onclick="showReceipt(${o.id}, false)">Receipt</button>
-          <button class="history-del-btn" title="Delete this order" onclick="confirmDeleteOrder(${o.id})">🗑</button>
-        </div>
-      </td>
-    </tr>
-  `).join("");
-
-  const pages = Array.from({length: data.total_pages}, (_,i) => i+1).map(p => `
-    <button class="page-btn ${p===page?"active":""}" onclick="loadHistory(${p})">${p}</button>
-  `).join("");
-
-  el.innerHTML = `
-    <div style="background:white;border-radius:var(--r);border:1px solid var(--border);overflow:hidden">
-      <table class="history-table">
-        <thead><tr>
-          <th>Order</th><th>Table</th><th>Time</th>
-          <th>Items</th><th>Total</th><th>Payment</th><th>Status</th><th></th>
-        </tr></thead>
-        <tbody>${rows || `<tr><td colspan="8" style="text-align:center;padding:30px;color:var(--muted)">No orders ${selectedDate ? "on this day" : "yet"}</td></tr>`}</tbody>
-      </table>
-    </div>
-    <div class="pagination">${pages}</div>
-  `;
-}
-
-async function confirmDeleteOrder(id) {
-  if (!confirm(`Delete order #${id}? This can't be undone.`)) return;
-  const res = await api(`/orders/${id}`, { method: "DELETE" });
-  if (!res.ok) { toast("error", (res.data && res.data.message) || "Couldn't delete order"); return; }
-  toast("success", `Order #${id} deleted`);
-  invalidateHistoryCache();
-  loadHistory(histPage);
-}
-window.confirmDeleteOrder = confirmDeleteOrder;
-
 /* ── calendar date-picker ─────────────────────────── */
 const MONTH_NAMES = ["January","February","March","April","May","June","July","August","September","October","November","December"];
 
@@ -2850,7 +3733,7 @@ function renderCalendar() {
 
   const firstDow = new Date(calViewYear, calViewMonth, 1).getDay();
   const daysInMonth = new Date(calViewYear, calViewMonth + 1, 0).getDate();
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = cafeToday();
 
   let html = ["S","M","T","W","T","F","S"].map(d => `<div class="cal-dow">${d}</div>`).join("");
   for (let i = 0; i < firstDow; i++) html += `<button class="cal-day empty" disabled></button>`;
@@ -2898,165 +3781,55 @@ function updateDateFilterUI() {
   }
 }
 
-/* ══════════════════════════════════════════════════
-   OWNER: DISCOUNT REQUESTS
-══════════════════════════════════════════════════ */
-async function loadRequests() {
-  const el = document.getElementById("requestsContent");
-  el.innerHTML = `<div class="loader">Loading…</div>`;
-  const res = await api("/discount-requests?status=pending");
-  if (!res.ok) { el.innerHTML = `<div class="loader">Could not load requests</div>`; return; }
-  const reqs = res.data;
-  if (!reqs.length) {
-    el.innerHTML = `<div style="text-align:center;color:var(--muted);padding:40px;">No pending discount requests right now.</div>`;
-  } else {
-    el.innerHTML = reqs.map(r => `
-      <div class="req-card">
-        <div class="req-info">
-          <div class="req-table">${r.table_no}</div>
-          <div class="req-amount">Current tab: ${fmt(r.current_subtotal != null ? r.current_subtotal : r.requested_amount)} · requested ${fmtDate(r.created_at)}</div>
-        </div>
-        <div class="req-actions">
-          <input class="tiny-input" id="pct-${r.id}" type="number" min="1" max="100" placeholder="%" />
-          <button class="btn btn-primary" style="padding:8px 14px;" onclick="resolveRequest(${r.id}, 'approve')">Approve</button>
-          <button class="btn btn-outline" style="padding:8px 14px;" onclick="resolveRequest(${r.id}, 'deny')">Deny</button>
-        </div>
-      </div>
-    `).join("");
-  }
-  refreshRequestsBadge();
-}
 
 /* ══════════════════════════════════════════════════
-   KITCHEN DISPLAY
+   OWNER: MENU  (categories + items)
 ══════════════════════════════════════════════════ */
-const KITCHEN_NEXT = { new: "preparing", preparing: "ready", ready: "served" };
-const KITCHEN_LABEL = { new: "New", preparing: "Preparing", ready: "Ready", served: "Served" };
-const KITCHEN_CTA = { new: "Start preparing", preparing: "Mark ready", ready: "Mark served" };
+let editingItemId = null;
 
-async function loadKitchenQueue() {
-  const el = document.getElementById("kitchenContent");
-  const res = await api("/kitchen/queue");
-  if (!res.ok) { el.innerHTML = `<div class="loader">Could not load the kitchen queue</div>`; return; }
-  const tickets = res.data;
-  updateKitchenBadge(tickets.length);
-
-  if (!tickets.length) {
-    el.innerHTML = `<div style="text-align:center;color:var(--muted);padding:60px 20px;">
-      <div style="font-size:2.4rem;margin-bottom:8px;">✅</div>All caught up — no active tickets.
-    </div>`;
-    return;
-  }
-  el.innerHTML = `<div class="kitchen-grid">${tickets.map(o => {
-    const mins = Math.max(0, Math.floor((Date.now() - new Date(o.created_at)) / 60000));
-    const next = KITCHEN_NEXT[o.kitchen_status];
-    return `
-      <div class="kitchen-card kstatus-${o.kitchen_status}">
-        <div class="kitchen-card-head">
-          <span class="kitchen-table">${esc(o.table_no)}</span>
-          <span class="kitchen-age">${mins}m ago</span>
-        </div>
-        <div class="kitchen-status-pill kstatus-${o.kitchen_status}">${KITCHEN_LABEL[o.kitchen_status]}</div>
-        <div class="kitchen-items">
-          ${o.items.map(it => `
-            <div class="kitchen-item-row">
-              <span class="kitchen-item-qty">${it.quantity}×</span>
-              <span>${esc(it.name)}${(it.modifiers && it.modifiers.length) ? `<div class="ri-mods">${it.modifiers.map(m => esc(m.option)).join(", ")}</div>` : ""}</span>
-            </div>
-          `).join("")}
-        </div>
-        ${next ? `<button class="btn btn-primary kitchen-advance-btn" onclick="advanceKitchenStatus(${o.id},'${next}')">${KITCHEN_CTA[o.kitchen_status]} →</button>` : ""}
-      </div>
-    `;
-  }).join("")}</div>`;
-}
-
-async function advanceKitchenStatus(orderId, newStatus) {
-  const res = await api(`/orders/${orderId}/kitchen-status`, {
-    method: "PATCH",
-    body: JSON.stringify({ kitchen_status: newStatus }),
-  });
-  if (!res.ok) { toast("error", "Couldn't update ticket status"); return; }
-  loadKitchenQueue();
-  if (portalMode === "owner") refreshTableStrip();
-}
-
-function updateKitchenBadge(count) {
-  const badge = document.getElementById("kitchenBadge");
-  if (!badge) return;
-  badge.textContent = count;
-  badge.style.display = count > 0 ? "" : "none";
-}
-
-function startKitchenPoll() {
-  stopKitchenPoll();
-  kitchenPollTimer = setInterval(loadKitchenQueue, 12000);
-}
-function stopKitchenPoll() {
-  if (kitchenPollTimer) clearInterval(kitchenPollTimer);
-  kitchenPollTimer = null;
-}
-
-// Lightweight background poll so the owner sees new discount requests / a
-// changing table strip / kitchen ticket count without having to switch
-// views to trigger a refresh — was previously "only on navigation."
-function startOwnerLivePoll() {
-  stopOwnerLivePoll();
-  ownerLivePollTimer = setInterval(async () => {
-    if (portalMode !== "owner") return;
-    refreshRequestsBadge();
-    const res = await api("/kitchen/queue");
-    if (res.ok) updateKitchenBadge(res.data.length);
-    if (activeView === "pos") refreshTableStrip();
-  }, 15000);
-}
-function stopOwnerLivePoll() {
-  if (ownerLivePollTimer) clearInterval(ownerLivePollTimer);
-  ownerLivePollTimer = null;
-}
-window.advanceKitchenStatus = advanceKitchenStatus;
-
-async function resolveRequest(id, action) {
-  let discount_percent;
-  if (action === "approve") {
-    discount_percent = parseFloat(document.getElementById(`pct-${id}`).value);
-    if (!discount_percent || discount_percent <= 0 || discount_percent > 100) {
-      toast("error", "Enter a discount percent between 1 and 100");
-      return;
-    }
-  }
-  const res = await api(`/discount-requests/${id}/resolve`, {
-    method: "POST",
-    body: JSON.stringify({ action, discount_percent }),
-  });
-  if (!res.ok) { toast("error", (res.data && res.data.error) || "Couldn't resolve request"); return; }
-  toast("success", action === "approve" ? `${discount_percent}% discount approved` : "Request declined");
-  loadRequests();
-}
-
-async function refreshRequestsBadge() {
-  if (portalMode !== "owner") return;
-  const res = await api("/discount-requests?status=pending");
-  const badge = document.getElementById("requestsBadge");
-  if (!res.ok) return;
-  const n = res.data.length;
-  badge.textContent = n;
-  badge.style.display = n > 0 ? "" : "none";
-}
-
-/* ══════════════════════════════════════════════════
-   OWNER: MENU MANAGEMENT + TABLES & SERVERS
-══════════════════════════════════════════════════ */
 async function loadMenuMgmt() {
   await loadMenu();
+  renderCategories();
   populateCategoryDropdown();
   renderMgmtTable();
-  renderTablesServersGrid();
+}
+
+function renderCategories() {
+  $("categoriesWrap").innerHTML = menuData.map(c => `
+    <div class="cat-row"><span>${esc(c.icon)}</span><b>${esc(c.name)}</b>
+      <span class="cat-count">${c.items.length} item${c.items.length === 1 ? "" : "s"}</span>
+      <button class="btn btn-ghost btn-sm" data-act="editCat" data-id="${c.id}">Rename</button>
+      <button class="btn btn-ghost btn-sm" data-act="delCat" data-id="${c.id}">Delete</button>
+    </div>`).join("")
+    + `<div class="cat-row"><button class="btn btn-outline btn-sm" data-act="addCat">+ Add category</button></div>`;
+}
+
+async function categoryDialog(cat) {
+  const v = await dialog({
+    title: cat ? "Edit category" : "New category", ok: "Save",
+    fields: [
+      { name: "name", label: "Name", value: cat ? cat.name : "", required: true, maxlength: 40 },
+      { name: "icon", label: "Icon (one emoji)", value: cat ? cat.icon : "🍽", maxlength: 4 },
+    ],
+    submit: async v => {
+      const res = await api(cat ? `/categories/${cat.id}` : "/categories", { method: cat ? "PUT" : "POST", body: JSON.stringify(v) });
+      if (!res.ok) return errMsg(res, "Couldn't save the category");
+    },
+  });
+  if (v) { toast("success", "Category saved"); loadMenuMgmt(); }
+}
+
+async function deleteCategory(id) {
+  const cat = menuData.find(c => c.id === id);
+  if (!cat || !(await confirmDlg(`Delete "${cat.name}"?`, "Only empty categories can be deleted.", "Delete"))) return;
+  const res = await api(`/categories/${id}`, { method: "DELETE" });
+  if (!res.ok) { toast("error", errMsg(res, "Couldn't delete the category")); return; }
+  toast("success", "Category deleted");
+  loadMenuMgmt();
 }
 
 function populateCategoryDropdown() {
-  const sel = document.getElementById("newItemCategory");
-  sel.innerHTML = menuData.map(c => `<option value="${c.id}">${c.icon} ${c.name}</option>`).join("");
+  $("newItemCategory").innerHTML = menuData.map(c => `<option value="${c.id}">${esc(c.icon)} ${esc(c.name)}</option>`).join("");
 }
 
 function allIconKeys() {
@@ -3125,98 +3898,6 @@ window.selectIcon = function (key) {
   grid.querySelectorAll(".icon-pick-opt").forEach(el => el.classList.toggle("selected", el.dataset.icon === key));
 };
 
-function renderMgmtTable() {
-  const wrap = document.getElementById("mgmtTableWrap");
-  const allItems = menuData.flatMap(c => c.items.map(i => ({ ...i, cat_name: c.name })));
-  wrap.innerHTML = `
-    <div class="mgmt-row head">
-      <span></span><span>Name</span><span>Category</span><span>Price</span><span>Available</span><span>Actions</span>
-    </div>
-    ${allItems.map(i => `
-      <div class="mgmt-row" data-id="${i.id}">
-        ${iconSvg(i.image_key, "mgmt-icon")}
-        <span>${esc(i.name)}</span>
-        <span style="color:var(--muted);font-size:.76rem">${esc(i.cat_name)}</span>
-        <span>${fmt(i.price)}</span>
-        <button class="avail-toggle ${i.available ? "on" : ""}" title="${i.available ? "Available" : "Unavailable"}" onclick="toggleAvailable(${i.id}, ${i.available ? 0 : 1})"></button>
-        <div class="mgmt-actions">
-          <button class="mgmt-icon-btn danger" title="Delete" onclick="deleteMenuItemUI(${i.id})">🗑</button>
-        </div>
-      </div>
-    `).join("") || `<div style="padding:24px;text-align:center;color:var(--muted);font-size:.85rem;">No menu items yet</div>`}
-  `;
-}
-
-window.toggleAvailable = async function (id, newVal) {
-  const res = await api(`/menu/items/${id}`, { method: "PUT", body: JSON.stringify({ available: newVal }) });
-  if (!res.ok) { toast("error", "Couldn't update item"); return; }
-  await loadMenu();
-  renderMgmtTable();
-};
-
-window.deleteMenuItemUI = async function (id) {
-  if (!confirm("Delete this menu item? This can't be undone.")) return;
-  const res = await api(`/menu/items/${id}`, { method: "DELETE" });
-  if (!res.ok) { toast("error", (res.data && res.data.message) || "Couldn't delete item"); return; }
-  toast("success", "Item deleted");
-  await loadMenu();
-  renderMgmtTable();
-};
-
-async function saveNewItem() {
-  const name = document.getElementById("newItemName").value.trim();
-  const price = parseFloat(document.getElementById("newItemPrice").value);
-  const category_id = parseInt(document.getElementById("newItemCategory").value, 10);
-  const description = document.getElementById("newItemDesc").value.trim();
-  const image_key = document.getElementById("newItemIconGrid").dataset.selected || "default";
-
-  if (!name || !price || price <= 0 || !category_id) {
-    toast("error", "Enter a name, category, and a valid price");
-    return;
-  }
-  // drop any half-filled groups/options rather than sending blanks to the server
-  const modifiers = editingModifiers
-    .map(g => ({ ...g, options: g.options.filter(o => o.label.trim()) }))
-    .filter(g => g.name.trim() && g.options.length);
-  if (editingModifiers.some(g => g.name.trim() && !g.options.some(o => o.label.trim()))) {
-    toast("error", "Every option group needs at least one option with a label");
-    return;
-  }
-
-  const res = await api("/menu/items", {
-    method: "POST",
-    body: JSON.stringify({ name, price, category_id, description, image_key, modifiers: modifiers.length ? modifiers : null }),
-  });
-  if (!res.ok) { toast("error", (res.data && res.data.error) || "Couldn't add item"); return; }
-  toast("success", `${name} added to the menu`);
-  document.getElementById("addItemForm").classList.remove("open");
-  document.getElementById("newItemName").value = "";
-  document.getElementById("newItemPrice").value = "";
-  document.getElementById("newItemDesc").value = "";
-  editingModifiers = [];
-  renderModifiersEditor();
-  await loadMenu();
-  populateCategoryDropdown();
-  renderMgmtTable();
-}
-
-function renderTablesServersGrid() {
-  const grid = document.getElementById("tablesServersGrid");
-  grid.innerHTML = TABLE_NUMBERS.map(t => {
-    const link = `${location.origin}${location.pathname}#customer/${t}`;
-    return `
-      <div class="table-server-card">
-        <div class="tsc-no">Table ${t.slice(1)}</div>
-        <input value="${escAttr(serverMap[t] || "")}" placeholder="Server name" id="srv-${t}"
-               onkeydown="if(event.key==='Enter') saveTableServer('${t}')"
-               onblur="saveTableServer('${t}')" />
-        <button type="button" class="btn btn-ghost btn-sm tsc-copy-link" onclick="copyTableLink('${t}', this)">
-          🔗 Copy ordering link
-        </button>
-      </div>
-    `;
-  }).join("");
-}
 
 function copyTableLink(tableNo, btnEl) {
   const link = `${location.origin}${location.pathname}#customer/${tableNo}`;
@@ -3232,71 +3913,379 @@ function copyTableLink(tableNo, btnEl) {
   }
 }
 
-async function saveTableServer(tableNo) {
-  const input = document.getElementById(`srv-${tableNo}`);
-  const name = input.value.trim();
+
+
+function renderMgmtTable() {
+  const allItems = menuData.flatMap(c => c.items.map(i => ({ ...i, cat_id: c.id, cat_name: c.name })));
+  $("mgmtTableWrap").innerHTML = `
+    <div class="mgmt-row head">
+      <span></span><span>Name</span><span>Category</span><span>Price</span><span>Available</span><span>Actions</span>
+    </div>
+    ${allItems.map(i => `
+      <div class="mgmt-row" data-id="${i.id}">
+        ${iconSvg(i.image_key, "mgmt-icon")}
+        <span>${esc(i.name)}</span>
+        <span style="color:var(--muted);font-size:.76rem">${esc(i.cat_name)}</span>
+        <span>${fmt(i.price)}</span>
+        <button class="avail-toggle ${i.available ? "on" : ""}" title="${i.available ? "Available" : "Unavailable"}" aria-label="Toggle availability of ${escAttr(i.name)}" data-act="toggleAvail" data-id="${i.id}" data-to="${i.available ? 0 : 1}"></button>
+        <div class="mgmt-actions">
+          <button class="mgmt-icon-btn" title="Edit" aria-label="Edit ${escAttr(i.name)}" data-act="editItem" data-id="${i.id}" data-cat="${i.cat_id}">✎</button>
+          <button class="mgmt-icon-btn danger" title="Delete" aria-label="Delete ${escAttr(i.name)}" data-act="delItem" data-id="${i.id}">🗑</button>
+        </div>
+      </div>`).join("") || `<div style="padding:24px;text-align:center;color:var(--muted);font-size:.85rem;">No menu items yet</div>`}`;
+}
+
+function openItemForm(item, catId) {
+  if (!menuData.length) { toast("error", "Add a category first"); return; }
+  editingItemId = item ? item.id : null;
+  $("addItemForm").classList.add("open");
+  $("itemFormTitle").textContent = item ? `Edit ${item.name}` : "New item";
+  $("saveNewItemBtn").textContent = item ? "Save changes" : "Save Item";
+  populateCategoryDropdown();
+  $("newItemName").value = item ? item.name : "";
+  $("newItemPrice").value = item ? item.price : "";
+  $("newItemDesc").value = item ? item.description || "" : "";
+  if (catId) $("newItemCategory").value = catId;
+  populateIconPicker(item ? item.image_key : null);
+  editingModifiers = item && item.modifiers ? JSON.parse(JSON.stringify(item.modifiers)) : [];
+  renderModifiersEditor();
+  $("addItemForm").scrollIntoView({ block: "nearest" });
+}
+
+function closeItemForm() {
+  editingItemId = null;
+  $("addItemForm").classList.remove("open");
+}
+
+async function saveItem() {
+  const name = $("newItemName").value.trim();
+  const price = parseFloat($("newItemPrice").value);
+  const category_id = parseInt($("newItemCategory").value, 10);
+  const description = $("newItemDesc").value.trim();
+  const image_key = $("newItemIconGrid").dataset.selected || "default";
+  if (!name || !(price >= 0) || !category_id) { toast("error", "Enter a name, a category and a valid price"); return; }
+  // drop any half-filled groups/options rather than sending blanks to the server
+  const modifiers = editingModifiers
+    .map(g => ({ ...g, options: g.options.filter(o => o.label.trim()) }))
+    .filter(g => g.name.trim() && g.options.length);
+  if (editingModifiers.some(g => g.name.trim() && !g.options.some(o => o.label.trim()))) {
+    toast("error", "Every option group needs at least one option with a label");
+    return;
+  }
+  const res = await api(editingItemId ? `/menu/items/${editingItemId}` : "/menu/items", {
+    method: editingItemId ? "PUT" : "POST",
+    body: JSON.stringify({ name, price, category_id, description, image_key, modifiers: modifiers.length ? modifiers : null }),
+  });
+  if (!res.ok) { toast("error", errMsg(res, "Couldn't save the item")); return; }
+  toast("success", editingItemId ? `${name} updated` : `${name} added to the menu`);
+  closeItemForm();
+  loadMenuMgmt();
+}
+
+async function toggleAvailable(id, to) {
+  const res = await api(`/menu/items/${id}`, { method: "PUT", body: JSON.stringify({ available: to }) });
+  if (!res.ok) { toast("error", errMsg(res, "Couldn't update the item")); return; }
+  loadMenuMgmt();
+}
+
+async function deleteMenuItemUI(id) {
+  const it = menuData.flatMap(c => c.items).find(i => i.id === id);
+  if (!it || !(await confirmDlg(`Delete "${it.name}"?`, "This can't be undone. To hide it for now, switch it to unavailable instead.", "Delete"))) return;
+  const res = await api(`/menu/items/${id}`, { method: "DELETE" });
+  if (!res.ok) { toast("error", errMsg(res, "Couldn't delete the item")); return; }
+  toast("success", "Item deleted");
+  loadMenuMgmt();
+}
+
+/* ══════════════════════════════════════════════════
+   OWNER: TABLES & SERVERS
+══════════════════════════════════════════════════ */
+async function loadTablesView() {
+  await loadTables();
+  $("tablesContent").innerHTML = `
+    <div class="toolbar-row"><button class="btn btn-primary" data-act="addTable">+ Add table</button></div>
+    <div class="tables-grid">${tablesList.map(t => `
+      <div class="table-server-card">
+        <div class="tsc-no">${esc(tableLabel(t.table_no))}</div>
+        <input value="${escAttr(t.server_name || "")}" placeholder="Server name" aria-label="Server for ${escAttr(t.table_no)}" data-srv="${escAttr(t.table_no)}" maxlength="100" />
+        <button type="button" class="btn btn-ghost btn-sm tsc-copy-link" data-act="copyLink" data-table="${escAttr(t.table_no)}">🔗 Copy ordering link</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-act="delTable" data-table="${escAttr(t.table_no)}">Remove table</button>
+      </div>`).join("") || `<div class="muted">No tables yet — add one to start taking orders.</div>`}</div>
+    <div class="notice">There is no built-in QR maker: paste a table's ordering link into any free QR generator, print it and stick it on the table.</div>`;
+}
+
+async function addTable() {
+  const v = await dialog({
+    title: "Add a table", ok: "Add",
+    fields: [
+      { name: "table_no", label: "Table name", required: true, maxlength: 10, hint: "Up to 10 letters, digits or dashes, e.g. T11 or Patio-2" },
+      { name: "server_name", label: "Server (optional)", maxlength: 100 },
+    ],
+    submit: async v => {
+      const res = await api("/tables", { method: "POST", body: JSON.stringify({ table_no: v.table_no, server_name: v.server_name || undefined }) });
+      if (!res.ok) return errMsg(res, "Couldn't add the table");
+    },
+  });
+  if (v) { toast("success", `${v.table_no} added`); loadTablesView(); }
+}
+
+async function removeTable(no) {
+  if (!(await confirmDlg(`Remove ${tableLabel(no)}?`, "It disappears from the table list. Past orders are kept.", "Remove"))) return;
+  const res = await api(`/tables/${enc(no)}`, { method: "DELETE" });
+  if (!res.ok) { toast("error", errMsg(res, "Couldn't remove the table")); return; }
+  toast("success", `${tableLabel(no)} removed`);
+  loadTablesView();
+}
+
+async function saveTableServer(tableNo, name) {
+  name = name.trim();
   if (!name || name === serverMap[tableNo]) return;
-  const res = await api(`/tables/${tableNo}/server`, { method: "PUT", body: JSON.stringify({ server_name: name }) });
-  if (!res.ok) { toast("error", "Couldn't save server name"); return; }
+  const res = await api(`/tables/${enc(tableNo)}/server`, { method: "PUT", body: JSON.stringify({ server_name: name }) });
+  if (!res.ok) { toast("error", errMsg(res, "Couldn't save the server name")); return; }
   serverMap[tableNo] = res.data.server_name;
-  toast("success", `${tableNo} → ${res.data.server_name}`);
-  updateServerBadge();
+  toast("success", `${tableLabel(tableNo)} → ${res.data.server_name}`);
+}
+
+/* ══════════════════════════════════════════════════
+   OWNER: SETTINGS
+══════════════════════════════════════════════════ */
+async function loadSettings() {
+  const el = $("settingsContent");
+  const res = await api("/settings");
+  if (!res.ok) { el.innerHTML = `<div class="loader">Could not load settings</div>`; return; }
+  const s = res.data;
+  const field = (k, label, hint, attrs = "") => `<div class="form-field"><label for="set_${k}">${label}</label>
+    <input id="set_${k}" value="${escAttr(s[k])}" ${attrs} />${hint ? `<div class="muted" style="font-size:.72rem;margin-top:4px;">${hint}</div>` : ""}</div>`;
+  el.innerHTML = `
+    ${!s.gstin || !s.fssai ? `<div class="notice">⚠ ${!s.gstin ? "No GSTIN saved — bills print as “BILL”, not a tax invoice. " : ""}${!s.fssai ? "No FSSAI licence number saved. " : ""}Fill these in before you serve real customers.</div>` : ""}
+    <div class="set-form">
+      <div class="form-grid">
+        ${field("cafe_name", "Café name", "Shown on the app and every bill", 'maxlength="60"')}
+        ${field("phone", "Phone", "", 'maxlength="20"')}
+      </div>
+      <div class="form-grid" style="grid-template-columns:1fr;">${field("address", "Address", "Printed on bills", 'maxlength="200"')}</div>
+      <div class="form-grid">
+        ${field("gstin", "GSTIN", "15 characters. Leave empty if you aren't GST-registered", 'maxlength="15"')}
+        ${field("fssai", "FSSAI licence no.", "14 digits", 'maxlength="14"')}
+        ${field("sac_code", "SAC code", "9963 for restaurant service", 'maxlength="8"')}
+        ${field("tax_rate", "GST rate (%)", "0 to 28 — split equally into CGST and SGST", 'type="number" min="0" max="28" step="0.5"')}
+        ${field("invoice_prefix", "Invoice prefix", "1–4 letters or digits, e.g. INV → INV/26-27/00001", 'maxlength="4"')}
+        ${field("thank_you", "Bill footer", "", 'maxlength="120"')}
+      </div>
+      <div class="dlg-field dlg-check"><label><input type="checkbox" id="set_customer_orders_need_approval" ${s.customer_orders_need_approval ? "checked" : ""}/>
+        Customer orders wait for staff to accept before reaching the kitchen</label></div>
+      <div class="dlg-err" id="settingsErr" role="alert"></div>
+      <button class="btn btn-primary needs-net" data-act="saveSettings">Save settings</button>
+    </div>`;
+}
+
+async function saveSettings() {
+  const errEl = $("settingsErr");
+  errEl.classList.remove("show");
+  const body = { customer_orders_need_approval: $("set_customer_orders_need_approval").checked };
+  ["cafe_name", "address", "phone", "gstin", "fssai", "sac_code", "invoice_prefix", "thank_you"].forEach(k => { body[k] = $(`set_${k}`).value.trim(); });
+  body.tax_rate = parseFloat($("set_tax_rate").value);
+  if (Number.isNaN(body.tax_rate)) { errEl.textContent = "GST rate must be a number."; errEl.classList.add("show"); return; }
+  const res = await api("/settings", { method: "PUT", body: JSON.stringify(body) });
+  if (!res.ok) { errEl.textContent = errMsg(res, "Couldn't save the settings"); errEl.classList.add("show"); return; }
+  toast("success", "Settings saved");
+  await loadPublicConfig();
+  loadSettings();
+}
+
+/* ══════════════════════════════════════════════════
+   OWNER: STAFF ACCOUNTS
+══════════════════════════════════════════════════ */
+const ROLE_OPTIONS = [["owner", "Owner"], ["cashier", "Cashier"], ["waiter", "Waiter"], ["kitchen", "Kitchen"]];
+
+async function loadUsers() {
+  const el = $("usersContent");
+  const res = await api("/users");
+  if (!res.ok) { el.innerHTML = `<div class="loader">Could not load accounts</div>`; return; }
+  el.innerHTML = `
+    <div class="toolbar-row"><button class="btn btn-primary" data-act="addUser">+ Add account</button></div>
+    <div class="data-wrap"><table class="history-table"><thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Status</th><th>Last login</th><th></th></tr></thead><tbody>
+      ${res.data.map(u => {
+        const self = u.id === me.id;
+        return `<tr>
+          <td><b>${esc(u.username)}</b>${self ? ` <span class="muted">(you)</span>` : ""}</td>
+          <td>${esc(u.display_name)}</td>
+          <td><select class="sort-select" aria-label="Role of ${escAttr(u.username)}" data-chg="userRole" data-id="${u.id}" ${self ? "disabled" : ""}>
+            ${ROLE_OPTIONS.map(([v, l]) => `<option value="${v}" ${u.role === v ? "selected" : ""}>${l}</option>`).join("")}</select></td>
+          <td><span class="status-pill ${u.active ? "status-paid" : "status-cancelled"}">${u.active ? "Active" : "Disabled"}</span></td>
+          <td>${u.last_login_at ? fmtDate(u.last_login_at) : "never"}</td>
+          <td><div class="history-row-actions">
+            <button class="btn btn-outline btn-sm" data-act="resetPw" data-id="${u.id}" data-name="${escAttr(u.username)}">Reset password</button>
+            ${self ? "" : `<button class="btn btn-ghost btn-sm" data-act="toggleUser" data-id="${u.id}" data-to="${u.active ? 0 : 1}">${u.active ? "Disable" : "Enable"}</button>`}
+          </div></td></tr>`;
+      }).join("")}
+    </tbody></table></div>`;
+}
+
+async function updateUser(id, patch, okMsg) {
+  const res = await api(`/users/${id}`, { method: "PUT", body: JSON.stringify(patch) });
+  if (!res.ok) toast("error", errMsg(res, "Couldn't update the account"));
+  else if (okMsg) toast("success", okMsg);
+  loadUsers();
+}
+
+async function addUser() {
+  const v = await dialog({
+    title: "Add an account", ok: "Create account",
+    fields: [
+      { name: "username", label: "Username", required: true, maxlength: 30, hint: "3–30 lowercase letters, digits, dot, dash or underscore" },
+      { name: "display_name", label: "Name (shown in the app)", maxlength: 60 },
+      { name: "role", label: "Role", type: "select", value: "waiter", options: ROLE_OPTIONS },
+      { name: "password", label: "Password", type: "password", required: true, minlength: 8, hint: "At least 8 characters — they can change it later" },
+    ],
+    submit: async v => {
+      const res = await api("/users", { method: "POST", body: JSON.stringify({ ...v, username: v.username.toLowerCase() }) });
+      if (!res.ok) return errMsg(res, "Couldn't create the account");
+    },
+  });
+  if (v) { toast("success", `${v.username} can now log in`); loadUsers(); }
+}
+
+async function resetPassword(id, name) {
+  const v = await dialog({
+    title: `New password for ${name}`, ok: "Set password",
+    body: "<p>They will be signed out everywhere.</p>",
+    fields: [{ name: "password", label: "New password", type: "password", required: true, minlength: 8 }],
+    submit: async v => {
+      const res = await api(`/users/${id}`, { method: "PUT", body: JSON.stringify({ password: v.password }) });
+      if (!res.ok) return errMsg(res, "Couldn't set the password");
+    },
+  });
+  if (v) toast("success", "Password changed");
+}
+
+/* ══════════════════════════════════════════════════
+   OWNER: ACTIVITY LOG
+══════════════════════════════════════════════════ */
+let auditActions = [];
+
+async function loadAudit(action = "") {
+  const el = $("auditContent");
+  const res = await api(`/audit?limit=100${action ? `&action=${enc(action)}` : ""}`);
+  if (!res.ok) { el.innerHTML = `<div class="loader">Could not load the log</div>`; return; }
+  if (!action) auditActions = [...new Set(res.data.map(r => r.action))].sort();
+  const detail = d => d == null || d === "" ? "" : typeof d === "object" ? JSON.stringify(d) : String(d);
+  el.innerHTML = `
+    <div class="toolbar-row"><select class="sort-select" id="auditFilter" aria-label="Filter by action">
+      <option value="">All actions</option>${auditActions.map(a => `<option ${a === action ? "selected" : ""}>${esc(a)}</option>`).join("")}</select></div>
+    <div class="data-wrap"><table class="history-table"><thead><tr><th>When</th><th>Who</th><th>Action</th><th>What</th><th>Details</th><th>IP</th></tr></thead><tbody>
+      ${res.data.map(r => `<tr><td>${fmtDate(r.at)}</td><td>${esc(r.username || "—")}</td><td><b>${esc(r.action)}</b></td>
+        <td>${esc(r.entity || "")}${r.entity_id ? ` #${esc(r.entity_id)}` : ""}</td>
+        <td title="${escAttr(detail(r.detail))}" style="max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(detail(r.detail))}</td>
+        <td class="muted">${esc(r.ip || "")}</td></tr>`).join("")
+        || `<tr><td colspan="6" style="text-align:center;padding:24px;color:var(--muted)">Nothing logged yet</td></tr>`}
+    </tbody></table></div>`;
 }
 
 /* ══════════════════════════════════════════════════
    VIEW SWITCHING
 ══════════════════════════════════════════════════ */
+const LOADERS = {
+  pos: () => { refreshTableStrip(); refreshPlaced(true); },
+  kitchen: () => { renderKitchen(); pollKitchen(); },
+  requests: () => { renderRequests(true); pollRequests(); },
+  close: () => loadClose(),
+  reports: () => loadReports(currentPeriod),
+  history: () => loadHistory(1),
+  menu: loadMenuMgmt,
+  tables: loadTablesView,
+  settings: loadSettings,
+  users: loadUsers,
+  audit: () => loadAudit(""),
+};
+
 function switchView(view) {
-  if ((view === "reports" || view === "history" || view === "menu" || view === "requests") && portalMode !== "owner") return;
-  if (view === "kitchen" && portalMode !== "owner" && portalMode !== "kitchen") return;
+  const allowed = portalMode === "staff" ? ROLE_VIEWS[me.role] : ["pos"];
+  if (!allowed.includes(view)) view = allowed[0];
   activeView = view;
-
-  const posOnlyEls = [
-    document.getElementById("sidebar"),
-    document.getElementById("menuArea"),
-    document.querySelector(".order-panel"),
-  ];
-  posOnlyEls.forEach(el => { el.style.display = view === "pos" ? "" : "none"; });
-
-  document.getElementById("reportsView").classList.toggle("active", view === "reports");
-  document.getElementById("historyView").classList.toggle("active", view === "history");
-  document.getElementById("menuMgmtView").classList.toggle("active", view === "menu");
-  document.getElementById("requestsView").classList.toggle("active", view === "requests");
-  document.getElementById("kitchenView").classList.toggle("active", view === "kitchen");
-
+  const pos = view === "pos";
+  ["sidebar", "menuArea", "orderPanel"].forEach(id => { $(id).style.display = pos ? "" : "none"; });
+  Object.keys(VIEWS).filter(v => v !== "pos").forEach(v => $(`${v}View`).classList.toggle("active", v === view));
   document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b.dataset.view === view));
-
-  if (view === "pos" && portalMode === "owner") refreshTableStrip();
-  if (view === "reports") loadReports(currentPeriod);
-  if (view === "history") loadHistory(1);
-  if (view === "menu") loadMenuMgmt();
-  if (view === "requests") loadRequests();
-  if (view === "kitchen") { loadKitchenQueue(); startKitchenPoll(); } else { stopKitchenPoll(); }
+  LOADERS[view]();
 }
 
 /* ══════════════════════════════════════════════════
    EVENT WIRING
 ══════════════════════════════════════════════════ */
-document.getElementById("pickCustomer").addEventListener("click", () => enterCustomerPortal());
-document.getElementById("pickOwner").addEventListener("click", () => showOwnerLogin("owner"));
-document.getElementById("pickKitchen").addEventListener("click", () => showOwnerLogin("kitchen"));
-document.getElementById("backToLanding").addEventListener("click", showLanding);
-document.getElementById("exitPortalBtn").addEventListener("click", showLanding);
-document.getElementById("logoutBtn").addEventListener("click", () => {
-  ownerToken = null;
-  staffToken = null;
-  localStorage.removeItem("bcOwnerToken");
-  localStorage.removeItem("bcStaffToken");
-  showLanding();
-});
-document.getElementById("ownerLoginBtn").addEventListener("click", attemptOwnerLogin);
-document.getElementById("ownerPasswordInput").addEventListener("keydown", e => {
-  if (e.key === "Enter") attemptOwnerLogin();
+// One click handler for every button that carries data-act (values travel in data-* attributes,
+// so no free text is ever embedded in an inline onclick).
+const ACT = {
+  table: d => switchTable(d.table),
+  takeaway: newTakeaway,
+  voidItem: d => voidItem(Number(d.row)),
+  voidBill: voidTabBill,
+  moveTable,
+  closeBill: closeBillModal,
+  billMethod: d => setBillMethod(d.method),
+  addPayment, payOnline, requestBill, printBill, requestDiscount,
+  ownerDiscount: applyOwnerDirectDiscount,
+  closeReceipt: d => closeReceipt(d.review === "1"),
+  printReceipt: () => printHtml(receiptDoc(currentReceipt)),
+  receipt: d => showReceipt(Number(d.id), false),
+  advance: d => advanceTicket(Number(d.id)),
+  kot: d => printKot(Number(d.id)),
+  approve: d => approveTicket(Number(d.id)),
+  reject: d => rejectTicket(Number(d.id)),
+  approveAll,
+  resolve: d => resolveRequest(Number(d.id), d.action),
+  closeDay,
+  voidHistory: voidFromHistory,
+  addCat: () => categoryDialog(null),
+  editCat: d => categoryDialog(menuData.find(c => c.id === Number(d.id))),
+  delCat: d => deleteCategory(Number(d.id)),
+  editItem: d => openItemForm(menuData.flatMap(c => c.items).find(i => i.id === Number(d.id)), d.cat),
+  delItem: d => deleteMenuItemUI(Number(d.id)),
+  toggleAvail: d => toggleAvailable(Number(d.id), Number(d.to)),
+  addTable,
+  delTable: d => removeTable(d.table),
+  copyLink: (d, el) => copyTableLink(d.table, el),
+  saveSettings,
+  addUser,
+  resetPw: d => resetPassword(Number(d.id), d.name),
+  toggleUser: d => updateUser(Number(d.id), { active: !!Number(d.to) }, Number(d.to) ? "Account enabled" : "Account disabled"),
+};
+
+document.addEventListener("click", e => {
+  const el = e.target.closest("[data-act]");
+  if (el && ACT[el.dataset.act]) ACT[el.dataset.act](el.dataset, el);
+  const tab = e.target.closest(".tab-btn");
+  if (tab) switchView(tab.dataset.view);
 });
 
-document.querySelectorAll(".tab-btn").forEach(btn =>
-  btn.addEventListener("click", () => switchView(btn.dataset.view))
-);
+document.addEventListener("change", e => {
+  const el = e.target;
+  if (el.dataset.chg === "userRole") updateUser(Number(el.dataset.id), { role: el.value }, "Role updated");
+  else if (el.dataset.srv) saveTableServer(el.dataset.srv, el.value);
+  else if (el.id === "auditFilter") loadAudit(el.value);
+  else if (el.id === "closeDateInput" && el.value) loadClose(el.value);
+});
+
+document.addEventListener("input", e => {
+  if (e.target.id === "cashGiven" || e.target.id === "payAmount") updateChangeDue();
+  else if (e.target.id === "closeOpen" || e.target.id === "closeCounted") updateCloseHelper();
+});
+
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  const closers = { receiptModal: () => closeReceipt(false), billModal: closeBillModal, customizeModal: closeCustomizeModal, reviewModal: closeReviewModal };
+  for (const id in closers) if ($(id).classList.contains("open")) { closers[id](); return; }
+});
+
+$("pickCustomer").addEventListener("click", () => enterCustomerPortal());
+$("pickStaff").addEventListener("click", async () => { if (!(token && await resumeStaff())) showLogin(); });
+document.querySelectorAll(".portal-card").forEach(c => c.addEventListener("keydown", e => { if (e.key === "Enter") c.click(); }));
+$("backToLanding").addEventListener("click", showLanding);
+$("exitPortalBtn").addEventListener("click", showLanding);
+$("logoutBtn").addEventListener("click", logout);
+$("pwBtn").addEventListener("click", changePasswordDialog);
+$("soundBtn").addEventListener("click", toggleSound);
+$("loginForm").addEventListener("submit", e => { e.preventDefault(); attemptLogin(); });
 
 document.querySelectorAll(".period-btn").forEach(btn =>
   btn.addEventListener("click", () => {
@@ -3306,132 +4295,64 @@ document.querySelectorAll(".period-btn").forEach(btn =>
   })
 );
 
-document.getElementById("searchBox").addEventListener("input", e => {
-  searchQ = e.target.value.trim();
-  renderMenu();
-});
+$("searchBox").addEventListener("input", e => { searchQ = e.target.value.trim(); renderMenu(); });
+$("clearBtn").addEventListener("click", clearCart);
+$("placeOrderBtn").addEventListener("click", placeOrder);
+$("payBillBtn").addEventListener("click", openBillModal);
+$("tableInput").addEventListener("change", e => switchTable(e.target.value));
 
-document.getElementById("discountInput").addEventListener("input", renderCart);
-document.getElementById("clearBtn").addEventListener("click", clearCart);
-document.getElementById("placeOrderBtn").addEventListener("click", placeOrder);
-document.getElementById("payBillBtn").addEventListener("click", openBillModal);
+$("receiptModal").addEventListener("click", function (e) { if (e.target === this) closeReceipt(false); });
+$("billModal").addEventListener("click", function (e) { if (e.target === this) closeBillModal(); });
+$("reviewModal").addEventListener("click", function (e) { if (e.target === this) closeReviewModal(); });
+$("customizeModal").addEventListener("click", function (e) { if (e.target === this) closeCustomizeModal(); });
 
-document.getElementById("tableInput").addEventListener("change", e => switchTable(e.target.value));
-window.switchTable = switchTable;
-
-document.getElementById("receiptModal").addEventListener("click", function (e) {
-  if (e.target === this) closeReceipt(false);
-});
-document.getElementById("billModal").addEventListener("click", function (e) {
-  if (e.target === this) closeBillModal();
-});
-document.getElementById("reviewModal").addEventListener("click", function (e) {
-  if (e.target === this) closeReviewModal();
-});
-document.getElementById("customizeModal").addEventListener("click", function (e) {
-  if (e.target === this) closeCustomizeModal();
-});
-
-document.getElementById("historySortSelect").addEventListener("change", e => {
-  histSort = e.target.value;
-  loadHistory(1);
-});
-document.getElementById("dateFilterBtn").addEventListener("click", toggleCalendar);
-document.getElementById("exportCsvBtn").addEventListener("click", exportOrderHistoryCsv);
-document.getElementById("orderPanelHandle").addEventListener("click", () => {
-  document.querySelector(".order-panel").classList.toggle("sheet-open");
-});
-document.getElementById("dateClearX").addEventListener("click", clearDateFilter);
-document.getElementById("calPrev").addEventListener("click", () => {
-  calViewMonth--; if (calViewMonth < 0) { calViewMonth = 11; calViewYear--; }
-  renderCalendar();
-});
-document.getElementById("calNext").addEventListener("click", () => {
-  calViewMonth++; if (calViewMonth > 11) { calViewMonth = 0; calViewYear++; }
-  renderCalendar();
-});
+$("historySortSelect").addEventListener("change", e => { histSort = e.target.value; loadHistory(1); });
+$("dateFilterBtn").addEventListener("click", toggleCalendar);
+$("exportCsvBtn").addEventListener("click", exportOrderHistoryCsv);
+$("orderPanelHandle").addEventListener("click", () => $("orderPanel").classList.toggle("sheet-open"));
+$("dateClearX").addEventListener("click", clearDateFilter);
+$("calPrev").addEventListener("click", () => { calViewMonth--; if (calViewMonth < 0) { calViewMonth = 11; calViewYear--; } renderCalendar(); });
+$("calNext").addEventListener("click", () => { calViewMonth++; if (calViewMonth > 11) { calViewMonth = 0; calViewYear++; } renderCalendar(); });
 document.addEventListener("click", e => {
-  const pop = document.getElementById("calendarPop");
-  const btn = document.getElementById("dateFilterBtn");
-  if (pop.classList.contains("open") && !pop.contains(e.target) && e.target !== btn && !btn.contains(e.target)) {
-    pop.classList.remove("open");
-  }
+  const pop = $("calendarPop"), btn = $("dateFilterBtn");
+  if (pop.classList.contains("open") && !pop.contains(e.target) && e.target !== btn && !btn.contains(e.target)) pop.classList.remove("open");
 });
 
-document.getElementById("toggleAddItemBtn").addEventListener("click", () => {
-  const form = document.getElementById("addItemForm");
-  const opening = !form.classList.contains("open");
-  form.classList.toggle("open", opening);
-  if (opening) {
-    populateIconPicker();
-    editingModifiers = [];
-    renderModifiersEditor();
-  }
+$("toggleAddItemBtn").addEventListener("click", () => {
+  if ($("addItemForm").classList.contains("open") && !editingItemId) closeItemForm(); else openItemForm(null);
 });
-document.getElementById("cancelAddItemBtn").addEventListener("click", () => {
-  document.getElementById("addItemForm").classList.remove("open");
-});
-document.getElementById("saveNewItemBtn").addEventListener("click", saveNewItem);
-document.getElementById("addModifierGroupBtn").addEventListener("click", addModifierGroup);
-
-// expose globals needed by inline onclick handlers
-window.addToCart          = addToCart;
-window.updateQty          = updateQty;
-window.updateQtyAt        = updateQtyAt;
-window.removeFromCart     = removeFromCart;
-window.removeFromCartAt   = removeFromCartAt;
-window.openCustomizeModal = openCustomizeModal;
-window.closeCustomizeModal = closeCustomizeModal;
-window.toggleModifierOptionAt = toggleModifierOptionAt;
-window.confirmCustomize   = confirmCustomize;
-window.copyTableLink      = copyTableLink;
-window.showReceipt        = showReceipt;
-window.closeReceipt       = closeReceipt;
-window.loadHistory        = loadHistory;
-window.closeBillModal     = closeBillModal;
-window.selectBillPaymentMethod = selectBillPaymentMethod;
-window.confirmPay         = confirmPay;
-window.applyOwnerDirectDiscount = applyOwnerDirectDiscount;
-window.requestDiscount    = requestDiscount;
-window.setStar            = setStar;
-window.closeReviewModal   = closeReviewModal;
-window.submitReview       = submitReview;
-window.resolveRequest     = resolveRequest;
-window.saveTableServer    = saveTableServer;
+$("cancelAddItemBtn").addEventListener("click", closeItemForm);
+$("saveNewItemBtn").addEventListener("click", saveItem);
+$("addModifierGroupBtn").addEventListener("click", addModifierGroup);
 
 /* ══════════════════════════════════════════════════
    INIT
 ══════════════════════════════════════════════════ */
+function emptyMenuHtml() {
+  return `<div class="loader" style="opacity:.6">${isRole("owner")
+    ? "The menu is empty. Add categories and items in the Menu tab."
+    : "The menu is empty right now — please ask the café staff."}</div>`;
+}
+
+if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
+  navigator.serviceWorker.register("sw.js").catch(() => { /* offline shell is a bonus, not a requirement */ });
+}
+
 (async function init() {
+  localStorage.removeItem("bcOwnerToken");     // pre-accounts login tokens are no longer valid
+  localStorage.removeItem("bcStaffToken");
   await loadPublicConfig();
-  populateTableSelect();
-  await loadTables();
-  renderCart();
-  await loadMenu();
-
   const hash = location.hash.replace("#", "");
-
-  if (ownerToken) {
-    const res = await api("/owner/verify");
-    if (res.ok) { enterOwnerPortal(); return; }
-    ownerToken = null;
-    localStorage.removeItem("bcOwnerToken");
-  }
-  if (hash === "owner") { showOwnerLogin("owner"); return; }
-  if (hash === "kitchen") {
-    if (staffToken) { enterKitchenPortal(); return; }
-    showOwnerLogin("kitchen");
+  if (hash === "customer" || hash.startsWith("customer/")) {
+    await enterCustomerPortal(decodeURIComponent(hash.split("/")[1] || ""));
     return;
   }
-  if (hash === "customer") { enterCustomerPortal(); return; }
-  if (hash.startsWith("customer/")) {
-    const t = decodeURIComponent(hash.split("/")[1] || "");
-    enterCustomerPortal(t);
-    return;
-  }
+  if (token && await resumeStaff()) return;
+  if (hash === "staff" || hash === "owner" || hash === "kitchen") { showLogin(); return; }
   showLanding();
 })();
 
 </script>
+
 </body>
 </html>

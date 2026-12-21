@@ -1,0 +1,35 @@
+# One-command café server (app + Postgres on the same machine):
+#   cp .env.example .env     # then edit it: DB_PASSWORD, OWNER_PASSWORD, STAFF_PASSWORD, SECRET_KEY
+#   docker compose up -d --build
+# Open http://<this machine's IP>:5000 — staff and customers on the same Wi-Fi use that address.
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: cafepos
+      POSTGRES_USER: cafepos
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env (letters and digits only)}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cafepos -d cafepos"]
+      interval: 5s
+      retries: 10
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:  # these win over .env
+      DATABASE_URL: postgresql://cafepos:${DB_PASSWORD}@db:5432/cafepos
+      HOST: 0.0.0.0
+      PORT: "5000"
+    ports:
+      - "${HOST_PORT:-5000}:5000"
+
+volumes:
+  pgdata:

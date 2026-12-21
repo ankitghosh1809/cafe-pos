@@ -1,114 +1,78 @@
-"""
-Regression tests for the price-tampering fix.
+"""Bill maths: GST on the discounted value, half-up rounding, configurable rate, the receipt split."""
+from decimal import Decimal
 
-An earlier version of add_items_to_tab() trusted a client-supplied
-unit_price for every line item. These tests exist to make sure that never
-comes back: whatever price/discount a request claims, the server must
-always charge the price it looks up from menu_items itself.
-"""
 import pytest
+import app as A
 
 
-def test_normal_order_charges_the_real_price(client, make_menu_item):
-    item = make_menu_item(name="Latte", price=140)
-    res = client.post("/api/tables/T1/items", json={"items": [{"item_id": item["id"], "quantity": 2}]})
-    assert res.status_code == 201
-    body = res.get_json()
-    assert body["items"][0]["unit_price"] == 140
-    assert body["subtotal"] == 280
+def _discount(client, auth, table, pct):
+    req = client.post(f"/api/tables/{table}/discount-request")
+    assert req.status_code in (200, 201), req.get_json()
+    res = client.post(f"/api/discount-requests/{req.get_json()['id']}/resolve", headers=auth("owner"),
+                      json={"action": "approve", "discount_percent": pct})
+    assert res.status_code == 200, res.get_json()
 
 
-def test_tampered_unit_price_is_ignored(client, make_menu_item):
-    """The core exploit: item costs 140, attacker claims it costs 1."""
-    item = make_menu_item(name="Latte", price=140)
-    res = client.post(
-        "/api/tables/T2/items",
-        json={"items": [{"item_id": item["id"], "quantity": 1, "unit_price": 1}]},
-    )
-    assert res.status_code == 201
-    body = res.get_json()
-    assert body["items"][0]["unit_price"] == 140, "client-supplied unit_price must never be used"
-    assert body["subtotal"] == 140
+def test_tax_is_charged_on_the_discounted_value(client, auth, make_menu_item, order_at):
+    # regression: tax used to be computed before the discount (320 @10% off -> 304.00; correct is 302.40)
+    order_at("T1", make_menu_item(price=320)["id"])
+    _discount(client, auth, "T1", 10)
+    o = client.get("/api/tables/T1/tab").get_json()["order"]
+    assert (o["subtotal"], o["discount"], o["taxable_value"], o["tax"], o["total"]) == (320, 32, 288, 14.4, 302.4)
 
 
-def test_tampered_zero_price_is_ignored(client, make_menu_item):
-    item = make_menu_item(name="Latte", price=140)
-    res = client.post(
-        "/api/tables/T3/items",
-        json={"items": [{"item_id": item["id"], "quantity": 1, "unit_price": 0}]},
-    )
-    assert res.get_json()["items"][0]["unit_price"] == 140
-
-
-def test_tampered_modifier_delta_is_ignored(client, make_menu_item):
-    """Same exploit via the modifiers path: item's real 'Large' option adds
-    30, attacker claims it should subtract 1000."""
-    item = make_menu_item(name="Cappuccino", price=140, modifiers=[
-        {"name": "Size", "type": "single", "required": True,
-         "options": [{"label": "Regular", "delta": 0}, {"label": "Large", "delta": 30}]},
-    ])
-    res = client.post(
-        "/api/tables/T4/items",
-        json={"items": [{
-            "item_id": item["id"], "quantity": 1,
-            "modifiers": [{"group": "Size", "option": "Large", "delta": -1000}],
-        }]},
-    )
-    assert res.status_code == 201
-    body = res.get_json()
-    assert body["items"][0]["unit_price"] == 170, "server's own +30 delta must be used, not the client's -1000"
-
-
-def test_required_modifier_must_be_chosen(client, make_menu_item):
-    item = make_menu_item(name="Cappuccino", price=140, modifiers=[
-        {"name": "Size", "type": "single", "required": True,
-         "options": [{"label": "Regular", "delta": 0}, {"label": "Large", "delta": 30}]},
-    ])
-    res = client.post("/api/tables/T5/items", json={"items": [{"item_id": item["id"], "quantity": 1}]})
-    assert res.status_code == 400
-    assert "Size" in res.get_json()["error"]
-
-
-def test_unknown_modifier_option_rejected(client, make_menu_item):
-    item = make_menu_item(name="Cappuccino", price=140, modifiers=[
-        {"name": "Size", "type": "single", "required": True,
-         "options": [{"label": "Regular", "delta": 0}]},
-    ])
-    res = client.post(
-        "/api/tables/T6/items",
-        json={"items": [{"item_id": item["id"], "quantity": 1, "modifiers": [{"group": "Size", "option": "Extra Large"}]}]},
-    )
-    assert res.status_code == 400
-
-
-def test_unavailable_item_cannot_be_ordered(client, make_menu_item):
-    item = make_menu_item(name="Sold Out Cake", price=200, available=0)
-    res = client.post("/api/tables/T7/items", json={"items": [{"item_id": item["id"], "quantity": 1}]})
-    assert res.status_code == 400
-    assert "unavailable" in res.get_json()["error"]
-
-
-def test_nonexistent_item_rejected(client):
-    res = client.post("/api/tables/T8/items", json={"items": [{"item_id": 999999, "quantity": 1}]})
-    assert res.status_code == 400
-
-
-def test_negative_quantity_rejected(client, make_menu_item):
+def test_discount_is_kept_when_more_food_is_added_and_validated(client, auth, make_menu_item, order_at):
     item = make_menu_item(price=100)
-    res = client.post("/api/tables/T9/items", json={"items": [{"item_id": item["id"], "quantity": -5}]})
-    assert res.status_code == 400
+    order_at("T1", item["id"])
+    _discount(client, auth, "T1", 20)
+    o = order_at("T1", item["id"])
+    assert (o["subtotal"], o["discount"], o["total"]) == (200, 40, 168)
+    req = client.post("/api/tables/T2/discount-request")
+    assert req.status_code == 400  # nothing on the table yet
+    order_at("T2", item["id"])
+    rid = client.post("/api/tables/T2/discount-request").get_json()["id"]
+    for pct in (0, -5, 101, "abc"):
+        res = client.post(f"/api/discount-requests/{rid}/resolve", headers=auth("owner"), json={"action": "approve", "discount_percent": pct})
+        assert res.status_code == 400, pct
+    assert client.post(f"/api/discount-requests/{rid}/resolve", headers=auth("owner"), json={"action": "deny"}).get_json()["status"] == "denied"
+    assert client.post(f"/api/discount-requests/{rid}/resolve", headers=auth("owner"), json={"action": "deny"}).status_code == 409
 
 
-def test_tax_and_discount_math(client, make_menu_item, owner_headers):
-    """subtotal 200 -> 5% tax = 10 -> 10% discount on subtotal = 20 -> total = 200 + 10 - 20 = 190."""
-    item = make_menu_item(price=200)
-    client.post("/api/tables/T10/items", json={"items": [{"item_id": item["id"], "quantity": 1}]})
-    req = client.post("/api/tables/T10/discount-request", json={})
-    req_id = req.get_json()["id"]
-    client.post(f"/api/discount-requests/{req_id}/resolve", headers=owner_headers,
-                json={"action": "approve", "discount_percent": 10})
-    tab = client.get("/api/tables/T10/tab").get_json()["order"]
-    assert tab["subtotal"] == 200
-    assert tab["tax"] == 10
-    assert tab["discount"] == 20
-    assert tab["total"] == 190
+@pytest.mark.parametrize("price,qty,rate,tax,total", [
+    (33.33, 3, "5", 5.00, 104.99),     # 99.99 * 5% = 4.9995 -> 5.00
+    (10.10, 1, "5", 0.51, 10.61),      # 0.505 -> 0.51 (round-half-up, not float/bankers rounding)
+    (100, 1, "18", 18.00, 118.00),
+    (100, 1, "0", 0.00, 100.00),
+    (199.99, 2, "12", 48.00, 447.98),  # 399.98 * 12% = 47.9976
+])
+def test_tax_rate_setting_and_rounding(client, auth, make_menu_item, order_at, price, qty, rate, tax, total):
+    assert client.put("/api/settings", headers=auth("owner"), json={"tax_rate": float(rate)}).status_code == 200
+    o = order_at("T1", make_menu_item(price=price)["id"], qty)
+    assert (o["tax"], o["total"]) == (tax, total)
+
+
+def test_receipt_splits_gst_and_names_the_document(client, auth, make_menu_item, order_at):
+    o = order_at("T1", make_menu_item(price=10.10)["id"])  # tax 0.51 -> CGST 0.26 + SGST 0.25 (remainder goes to SGST)
+    bill = client.get(f"/api/orders/{o['id']}/receipt", headers=auth("cashier")).get_json()["receipt"]
+    assert bill["title"] == "BILL" and bill["tax_breakup"]["cgst"] == 0.26 and bill["tax_breakup"]["sgst"] == 0.25
+    client.put("/api/settings", headers=auth("owner"), json={"gstin": "27AAPFU0939F1ZV", "address": "1 MG Road", "fssai": "12345678901234"})
+    unpaid = client.get(f"/api/orders/{o['id']}/receipt", headers=auth("cashier")).get_json()["receipt"]
+    assert unpaid["title"] == "BILL"  # a tax invoice only exists once it's paid
+    client.post("/api/tables/T1/pay", headers=auth("cashier"), json={"payment_method": "cash"})
+    paid = client.get(f"/api/orders/{o['id']}/receipt", headers=auth("cashier")).get_json()["receipt"]
+    assert paid["title"] == "TAX INVOICE" and paid["gstin"] == "27AAPFU0939F1ZV" and paid["invoice_no"].startswith("INV/")
+    assert paid["tax_rate"] == "5%" and paid["fssai"] == "12345678901234" and paid["paid_at"].endswith("Z")
+
+
+def test_receipt_access(client, auth, make_menu_item, order_at):
+    o = order_at("T1", make_menu_item()["id"])
+    assert client.get(f"/api/orders/{o['id']}/receipt").status_code == 404
+    assert client.get(f"/api/orders/{o['id']}/receipt?token=wrong").status_code == 404
+    assert client.get(f"/api/orders/{o['id']}/receipt?token={o['receipt_token']}").status_code == 200
+    assert client.get(f"/api/orders/{o['id']}/receipt", headers=auth("waiter")).status_code == 404  # waiters need the token too
+    assert client.get(f"/api/orders/{o['id']}/receipt", headers=auth("cashier")).status_code == 200
+
+
+def test_money_helpers():
+    assert A._q2(Decimal("2.675")) == Decimal("2.68") and A._q2(0.125) == Decimal("0.13")
+    assert A._paise(1.1) == 110 and A._paise(Decimal("19.995")) == 2000

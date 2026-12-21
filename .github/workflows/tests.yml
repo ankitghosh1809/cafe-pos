@@ -54,3 +54,51 @@ jobs:
       - name: Run tests
         working-directory: backend
         run: pytest
+
+  backup-restore:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          pip install -r backend/requirements.txt
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client
+
+      - name: Back up and restore a real database
+        env:
+          ADMIN_URL: postgresql://postgres:postgres@localhost:5432
+        run: scripts/check_backup.sh
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compose file is valid
+        run: |
+          cp .env.example .env
+          DB_PASSWORD=ci docker compose config -q
+
+      - name: Image builds
+        run: docker build -t cafe-pos .
